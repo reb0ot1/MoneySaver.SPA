@@ -155,7 +155,7 @@ test('real services support login, category, transaction, budget and reports', a
   await page.getByRole('button', { name: 'Apply filters' }).click()
   await page.getByRole('listbox', { name: 'Trend categories' }).selectOption({ label: renamedCategory })
   await expect(page.getByRole('heading', { name: 'Spending over time' })).toBeVisible()
-  await page.getByRole('button', { name: 'Show table' }).click()
+  await page.locator('section').filter({ has: page.getByRole('heading', { name: 'Spending by category' }) }).getByRole('button', { name: 'Show table' }).click()
   await expect(page.getByRole('row').filter({ hasText: renamedCategory }).filter({ hasText: '12.50' })).toBeVisible()
   await page.getByRole('link', { name: 'Budgets', exact: true }).click()
   await page.getByRole('listitem').filter({ hasText: budget, hasNotText: secondBudget }).getByRole('link', { name: 'Details' }).click()

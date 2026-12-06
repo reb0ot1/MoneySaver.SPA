@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from './api'
 import { categoryName } from './types'
 import { Dialog } from './Dialog'
+import type { ReactNode } from 'react'
 import type { Budget, Category, Transaction } from './types'
 
 const money = (value: number) => new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
@@ -53,14 +54,28 @@ export function Categories() {
   const mutation = useMutation({ mutationFn: () => api.saveCategory({ ...(editing ? { transactionCategoryId: editing.transactionCategoryId } : {}), name: name.trim(), parentId: parent ? Number(parent) : null }, !!editing), onSuccess: async () => { await client.invalidateQueries({ queryKey: ['categories'] }); setName(''); setParent(''); setEditing(null) } })
   function edit(category: Category) { setEditing(category); setName(category.name); setParent(category.parentId?.toString() ?? ''); mutation.reset() }
   const parents = categories.data?.filter((item) => item.parentId == null) ?? []
+  const children = new Map<number, Category[]>()
+  for (const category of categories.data ?? []) {
+    if (category.parentId != null) children.set(category.parentId, [...(children.get(category.parentId) ?? []), category])
+  }
+  const visited = new Set<number>()
+  function categoryRow(category: Category, unresolved = false): ReactNode {
+    if (visited.has(category.transactionCategoryId)) return null
+    visited.add(category.transactionCategoryId)
+    const descendants = (children.get(category.transactionCategoryId) ?? []).map((child) => categoryRow(child)).filter((child) => child !== null)
+    return <li key={category.transactionCategoryId}><div className={`category-row${category.parentId == null ? ' category-root' : ''}`}><span><strong>{category.name}</strong>{unresolved && <small>Parent unavailable or cyclic (ID {category.parentId})</small>}</span><button type="button" className="secondary small" onClick={() => edit(category)} disabled={mutation.isPending}>Edit</button></div>{descendants.length > 0 && <ul className="category-children">{descendants}</ul>}</li>
+  }
+  const roots = parents.map((category) => categoryRow(category))
+  const unresolved = (categories.data ?? []).filter((category) => !visited.has(category.transactionCategoryId)).map((category) => categoryRow(category, true))
+  const parentAvailable = !parent || parents.some((item) => String(item.transactionCategoryId) === parent && item.transactionCategoryId !== editing?.transactionCategoryId)
   return <><Header title="Categories" description="Organize the things you spend on." /><div className="cards">
     <section className="card"><h2>{editing ? 'Edit category' : 'New category'}</h2><form className="stack" onSubmit={(event) => { event.preventDefault(); mutation.mutate() }}>
-      <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
-      <label>Parent category<select value={parent} onChange={(e) => setParent(e.target.value)}><option value="">None — top level</option>{parents.filter((item) => item.transactionCategoryId !== editing?.transactionCategoryId).map((item) => <option key={item.transactionCategoryId} value={item.transactionCategoryId}>{item.name}</option>)}</select></label>
-      <Notice error={mutation.error} /><div className="actions"><button disabled={mutation.isPending}>{editing ? 'Save changes' : 'Add category'}</button>{editing && <button type="button" className="secondary" onClick={() => { setEditing(null); setName(''); setParent(''); mutation.reset() }}>Cancel</button>}</div>
+      <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required disabled={mutation.isPending} /></label>
+      <label>Parent category<select value={parent} onChange={(e) => setParent(e.target.value)} disabled={mutation.isPending}><option value="">None — top level</option>{!parentAvailable && <option value={parent}>Unavailable parent (ID {parent})</option>}{parents.filter((item) => item.transactionCategoryId !== editing?.transactionCategoryId).map((item) => <option key={item.transactionCategoryId} value={item.transactionCategoryId}>{item.name}</option>)}</select></label>
+      <Notice error={mutation.error} /><div className="actions"><button disabled={mutation.isPending}>{editing ? 'Save changes' : 'Add category'}</button>{editing && <button type="button" className="secondary" disabled={mutation.isPending} onClick={() => { setEditing(null); setName(''); setParent(''); mutation.reset() }}>Cancel</button>}</div>
     </form></section>
     <section className="card"><h2>Your categories</h2><QueryState loading={categories.isLoading} error={categories.error} />
-      {categories.data && (categories.data.length ? <ul className="clean-list">{categories.data.map((item) => <li key={item.transactionCategoryId}><span>{categoryName(categories.data, item.transactionCategoryId)}</span><button className="secondary small" onClick={() => edit(item)}>Edit</button></li>)}</ul> : <p className="muted">Add a category to start recording transactions.</p>)}
+      {categories.data && (categories.data.length ? <div className="category-list" role="region" aria-label="Category hierarchy" tabIndex={0}><ul className="category-tree">{roots}{unresolved}</ul></div> : <p className="muted">Add a category to start recording transactions.</p>)}
     </section></div></>
 }
 

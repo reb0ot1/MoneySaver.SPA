@@ -14,7 +14,7 @@ Build a new React frontend for MoneySaver alongside the existing Blazor SPA. The
 
 ## Page redesign specifications
 
-Manual-review requests, page-by-page acceptance criteria, implementation order, and results are tracked in `REACT_PAGE_SPECIFICATIONS.md`. The Transactions, Budgets, Budget details and Reports frontend redesigns await manual review; exact report date filtering requires backend work, and Categories remains planned.
+Manual-review requests, page-by-page acceptance criteria, implementation order, and results are tracked in `REACT_PAGE_SPECIFICATIONS.md`. All five page redesigns await manual review; exact report date filtering and budget copying require separate backend work.
 
 ## Agreed first-release scope
 

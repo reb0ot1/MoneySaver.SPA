@@ -8,6 +8,11 @@ import type { ChartData, ReportItem } from './types'
 const money = (value: number) => new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
 const today = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
 type Dates = { from: string; to: string }
+type View = 'chart' | 'table'
+
+function ViewButton({ view, setView }: { view: View; setView: (view: View) => void }) {
+  return <button type="button" className="secondary" onClick={() => setView(view === 'chart' ? 'table' : 'chart')}>{view === 'chart' ? 'Show table' : 'Show chart'}</button>
+}
 
 function QueryState({ loading, error }: { loading: boolean; error: unknown }) {
   if (loading) return <p>Loading…</p>
@@ -15,14 +20,14 @@ function QueryState({ loading, error }: { loading: boolean; error: unknown }) {
   return null
 }
 
-function Chart({ data }: { data: ChartData }) {
+function Chart({ data, view, title }: { data: ChartData; view: View; title: string }) {
   const rows = data.categories.map((name, index) => Object.fromEntries([['period', name], ...data.series.map((series) => [series.name, series.data[index]])]))
   const colors = ['#356b65', '#cb8155', '#7886aa', '#b26d83', '#aa984d']
   if (!rows.length || !data.series.length || data.series.every((series) => series.data.every((value) => value == null))) return <p className="muted">No data for this period.</p>
-  return <><div className="chart" aria-hidden="true"><ResponsiveContainer width="100%" height={280}><BarChart data={rows} accessibilityLayer={false}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis /><Tooltip /><Legend />{data.series.map((series, index) => <Bar key={`${series.name}-${index}`} dataKey={series.name} fill={colors[index % colors.length]} />)}</BarChart></ResponsiveContainer></div><details><summary>View chart data as a table</summary><div className="table-wrap"><table><thead><tr><th>Period</th>{data.series.map((series, index) => <th key={`${series.name}-${index}`}>{series.name}</th>)}</tr></thead><tbody>{data.categories.map((category, i) => <tr key={`${category}-${i}`}><td>{category}</td>{data.series.map((series, index) => <td key={`${series.name}-${index}`}>{series.data[i] == null ? '—' : money(series.data[i]!)}</td>)}</tr>)}</tbody></table></div></details></>
+  return <>{view === 'chart' && <div className="chart" aria-hidden="true"><ResponsiveContainer width="100%" height={280}><BarChart data={rows} accessibilityLayer={false}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis /><Tooltip /><Legend />{data.series.map((series, index) => <Bar key={`${series.name}-${index}`} dataKey={series.name} fill={colors[index % colors.length]} />)}</BarChart></ResponsiveContainer></div>}<div className={view === 'chart' ? 'sr-only' : 'table-wrap'}><table><caption>{title}</caption><thead><tr><th>Period</th>{data.series.map((series, index) => <th key={`${series.name}-${index}`}>{series.name}</th>)}</tr></thead><tbody>{data.categories.map((category, i) => <tr key={`${category}-${i}`}><td>{category}</td>{data.series.map((series, index) => <td key={`${series.name}-${index}`}>{series.data[i] == null ? '—' : money(series.data[i]!)}</td>)}</tr>)}</tbody></table></div></>
 }
 
-function CategoryChart({ items, view }: { items: ReportItem[]; view: 'chart' | 'table' }) {
+function CategoryChart({ items, view }: { items: ReportItem[]; view: View }) {
   const sorted = [...items].sort((a, b) => b.amount - a.amount)
   if (!sorted.length) return <p className="muted">No data for this period.</p>
   return <>{view === 'chart' && <div className="chart report-category-chart" aria-hidden="true"><ResponsiveContainer width="100%" height={Math.max(180, sorted.length * 38)}><BarChart data={sorted} accessibilityLayer={false} layout="vertical" margin={{ left: 0, right: 20 }}><CartesianGrid strokeDasharray="3 3" /><XAxis type="number" /><YAxis dataKey="name" type="category" width={125} tickFormatter={(value: string) => value.length > 18 ? `${value.slice(0, 17)}…` : value} /><Tooltip /><Bar dataKey="amount" fill="#356b65" /></BarChart></ResponsiveContainer></div>}<div className={view === 'chart' ? 'sr-only' : 'table-wrap'}><table className="report-category-table"><caption>Spending by category, highest to lowest</caption><thead><tr><th>Category</th><th>Amount</th></tr></thead><tbody>{sorted.map((item, index) => <tr key={`${item.name}-${index}`}><td>{item.name}</td><td>{money(item.amount)}</td></tr>)}</tbody></table></div></>
@@ -36,7 +41,9 @@ export function Reports() {
   const [filterOpen, setFilterOpen] = useState(false)
   const [filterError, setFilterError] = useState('')
   const [selected, setSelected] = useState<number[] | null>(null)
-  const [categoryView, setCategoryView] = useState<'chart' | 'table'>('chart')
+  const [categoryView, setCategoryView] = useState<View>('chart')
+  const [periodView, setPeriodView] = useState<View>('chart')
+  const [trendView, setTrendView] = useState<View>('chart')
   const trigger = useRef<HTMLButtonElement>(null)
   const allIds = categories.data?.map((category) => category.transactionCategoryId) ?? []
   const selectedIds = selected === null ? allIds : selected.filter((id) => allIds.includes(id))
@@ -72,10 +79,10 @@ export function Reports() {
       <QueryState loading={categories.isLoading} error={categories.error} />
       {categories.data?.length === 0 && <p className="muted">No categories available for reports.</p>}
       {categories.data && categories.data.length > 0 && <>
-        <section className="card"><div className="card-heading"><h2>Spending by category</h2><button type="button" className="secondary" onClick={() => setCategoryView(categoryView === 'chart' ? 'table' : 'chart')}>{categoryView === 'chart' ? 'Show table' : 'Show chart'}</button></div><QueryState loading={expense.isLoading} error={expense.error} />{expense.data && <CategoryChart items={expense.data} view={categoryView} />}</section>
-        <section className="card"><h2>Spending over time</h2><QueryState loading={period.isLoading} error={period.error} />{period.data && <Chart data={period.data} />}</section>
-        <section className="card"><h2>Category trends</h2><label>Trend categories<select multiple value={selectedIds.map(String)} onChange={(event) => setSelected(Array.from(event.target.selectedOptions, (option) => Number(option.value)))}>{categories.data.map((category) => <option key={category.transactionCategoryId} value={category.transactionCategoryId}>{categoryName(categories.data!, category.transactionCategoryId)}</option>)}</select></label><p className="muted">Use Ctrl or Command to select multiple categories.</p>
-          {selectedIds.length === 0 ? <p>Select at least one category to view trends.</p> : <><QueryState loading={trends.isLoading} error={trends.error} />{trends.data && <Chart data={trends.data} />}</>}
+        <section className="card"><div className="card-heading"><h2>Spending by category</h2><ViewButton view={categoryView} setView={setCategoryView} /></div><QueryState loading={expense.isLoading} error={expense.error} />{expense.data && <CategoryChart items={expense.data} view={categoryView} />}</section>
+        <section className="card"><div className="card-heading"><h2>Spending over time</h2><ViewButton view={periodView} setView={setPeriodView} /></div><QueryState loading={period.isLoading} error={period.error} />{period.data && <Chart data={period.data} view={periodView} title="Spending over time" />}</section>
+        <section className="card"><div className="card-heading"><h2>Category trends</h2><ViewButton view={trendView} setView={setTrendView} /></div><label>Trend categories<select multiple value={selectedIds.map(String)} onChange={(event) => setSelected(Array.from(event.target.selectedOptions, (option) => Number(option.value)))}>{categories.data.map((category) => <option key={category.transactionCategoryId} value={category.transactionCategoryId}>{categoryName(categories.data!, category.transactionCategoryId)}</option>)}</select></label><p className="muted">Use Ctrl or Command to select multiple categories.</p>
+          {selectedIds.length === 0 ? <p>Select at least one category to view trends.</p> : <><QueryState loading={trends.isLoading} error={trends.error} />{trends.data && <Chart data={trends.data} view={trendView} title="Category trends" />}</>}
         </section>
       </>}
   </>

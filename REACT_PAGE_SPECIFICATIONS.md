@@ -137,10 +137,11 @@ The React preview currently connects to the existing development services. The z
 - **Unmet backend dependency:** the current Reports service expands every requested range to whole calendar months using `DateUtility.GetStartEndDateByMonthInterval`. Consequently, dates within a month do not produce day-exact results. The UI warns about this; the specification's exact-date expectation is not yet fulfilled. The Reports service also catches some query errors and returns empty-looking data; reliable error propagation needs backend work. No backend changes were included in this page redesign.
 - React build, lint and 12 unit/component tests passed. Mocked desktop/mobile browser checks cover independent request filters, changing date ranges, validation and cancellation, zero selections, negative and long category labels, empty/error states, scrolling, focus and automated accessibility. The disposable-service browser journey was updated but not rerun here; it does not prove mid-month boundary behavior.
 - Review adjustments: Reports uses the full available content width, defaults to an immediately applied local year-to-date range, and offers a chart/table switch for spending by category. The table remains available to screen readers in chart mode. The full-month backend limitation still applies to YTD.
+- Added the same independent **Show table / Show chart** switch to Spending over time and Category trends; each chart retains its table as a screen-reader alternative in chart mode.
 
 ## 5. Categories
 
-**Status:** Not started.
+**Status:** Implemented; awaiting manual review.
 
 **Goal:** Make parent/child relationships immediately understandable.
 
@@ -156,6 +157,12 @@ The React preview currently connects to the existing development services. The z
 1. Parent and child categories are distinguishable with and without color, including duplicate child names under different parents and an unresolved parent.
 2. Create and edit both parent and child categories; changes appear in the hierarchy and other category selectors.
 3. With a long hierarchy and on a narrow viewport, the list, form, Edit actions and Sign out remain reachable; keyboard navigation and readable labels are preserved.
+
+### Implementation result — 2026-12-06
+
+- Replaced the flat list with nested category groups, distinct root rows and indented child lists with a visible relationship line. Existing create/edit and top-level parent selection are retained; categories with missing or cyclic parent references are displayed rather than omitted. Editing a category with an unavailable parent preserves its existing parent selection unless changed.
+- The hierarchy is keyboard-focusable and scrolls independently on desktop; mobile retains natural page scrolling. Input and edit controls are disabled while a save is in flight, and failed saves retain entered values.
+- React build, lint and 12 unit/component tests passed. Mocked desktop/mobile browser checks cover duplicate child names, unresolved and cyclic parents, long lists, adding and editing categories, failure retention, selector updates and automated accessibility. Manual review and the opt-in disposable-service journey remain outstanding.
 
 ## Implementation sequence and tracking
 

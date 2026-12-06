@@ -84,7 +84,7 @@ test('login, categories, transaction, budget, reports and logout', async ({ page
   await page.getByLabel('Name', { exact: true }).fill('Dining')
   await page.getByLabel('Parent category').selectOption('1')
   await page.getByRole('button', { name: 'Add category' }).click()
-  await expect(page.getByText('Food, Dining')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Category hierarchy' }).getByText('Dining', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Transactions', exact: true }).click()
   await page.getByRole('button', { name: 'Add transactions' }).click()
   await page.getByRole('combobox', { name: 'Category' }).selectOption('2')
@@ -116,8 +116,9 @@ test('login, categories, transaction, budget, reports and logout', async ({ page
   await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await page.getByRole('button', { name: 'Apply filters' }).click()
   await expect(page.getByRole('heading', { name: 'Spending over time' })).toBeVisible()
-  await page.getByText('View chart data as a table').first().click()
-  await expect(page.getByRole('cell', { name: 'January' }).first()).toBeVisible()
+  const period = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Spending over time' }) })
+  await period.getByRole('button', { name: 'Show table' }).click()
+  await expect(period.getByRole('cell', { name: 'January' })).toBeVisible()
   await page.getByRole('link', { name: 'Transactions', exact: true }).click()
   await page.getByRole('row').filter({ hasText: 'Dinner' }).getByRole('button', { name: 'Delete' }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete transaction' }).click()
@@ -178,6 +179,21 @@ test('reports separate trend categories and preserve applied date filters', asyn
   await expect(rows.nth(3)).toContainText('-5.00')
   await categorySection.getByRole('button', { name: 'Show chart' }).click()
   await expect(categorySection.locator('.report-category-chart')).toBeVisible()
+  expect(requests.length).toBe(3)
+  const periodSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Spending over time' }) })
+  const trendsSection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Category trends' }) })
+  await periodSection.getByRole('button', { name: 'Show table' }).click()
+  await expect(periodSection.locator('.chart')).toHaveCount(0)
+  await expect(periodSection.getByRole('cell', { name: 'January' })).toBeVisible()
+  await expect(trendsSection.locator('.chart')).toBeVisible()
+  await trendsSection.getByRole('button', { name: 'Show table' }).click()
+  await expect(trendsSection.locator('.chart')).toHaveCount(0)
+  await expect(trendsSection.getByRole('cell', { name: '12.00' })).toBeVisible()
+  await periodSection.getByRole('button', { name: 'Show chart' }).click()
+  await expect(periodSection.locator('.chart')).toBeVisible()
+  await expect(trendsSection.getByRole('button', { name: 'Show chart' })).toBeVisible()
+  await trendsSection.getByRole('button', { name: 'Show chart' }).click()
+  await expect(trendsSection.locator('.chart')).toBeVisible()
   expect(requests.length).toBe(3)
   await page.getByRole('listbox', { name: 'Trend categories' }).selectOption('2')
   await expect.poll(() => requests.length).toBe(4)
@@ -296,6 +312,87 @@ test('primary pages have no serious automated accessibility violations or page o
     expect(result.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious'), name).toEqual([])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), name).toBe(true)
   }
+})
+
+test('category hierarchy preserves relationships, editing and long-list navigation', async ({ page }, testInfo) => {
+  const categories: Category[] = [
+    { transactionCategoryId: 1, name: 'Food', parentId: null },
+    { transactionCategoryId: 2, name: 'Travel', parentId: null },
+    { transactionCategoryId: 3, name: 'Other', parentId: 1 },
+    { transactionCategoryId: 4, name: 'Other', parentId: 2 },
+    { transactionCategoryId: 5, name: 'Orphan', parentId: 999 },
+    { transactionCategoryId: 6, name: 'Cycle A', parentId: 7 },
+    { transactionCategoryId: 7, name: 'Cycle B', parentId: 6 },
+    ...Array.from({ length: 25 }, (_, i) => ({ transactionCategoryId: i + 8, name: `Long category ${i}`, parentId: 1 })),
+  ]
+  let reject = false
+  await page.route(/\/api\/category$/, async (route) => {
+    const request = route.request()
+    if (request.method() === 'GET') return route.fulfill({ json: categories })
+    if (reject) return route.fulfill({ status: 400, json: 'Category rejected.' })
+    const body = request.postDataJSON() as Category
+    if (request.method() === 'POST') categories.push({ ...body, transactionCategoryId: Math.max(...categories.map((entry) => entry.transactionCategoryId)) + 1 })
+    else {
+      const index = categories.findIndex((entry) => entry.transactionCategoryId === body.transactionCategoryId)
+      categories[index] = body
+    }
+    await route.fulfill({ json: request.method() === 'POST' ? categories[categories.length - 1] : body })
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Categories', exact: true }).click()
+  const region = page.getByRole('region', { name: 'Category hierarchy' })
+  const food = region.locator('li').filter({ has: page.locator('.category-row > span > strong', { hasText: /^Food$/ }) }).first()
+  const travel = region.locator('li').filter({ has: page.locator('.category-row > span > strong', { hasText: /^Travel$/ }) }).first()
+  await expect(food.locator('ul').getByText('Other', { exact: true })).toBeVisible()
+  await expect(travel.locator('ul').getByText('Other', { exact: true })).toBeVisible()
+  await expect(region.getByText('Parent unavailable or cyclic (ID 999)')).toBeVisible()
+  await expect(region.getByText('Cycle A', { exact: true })).toHaveCount(1)
+  await expect(region.getByText('Cycle B', { exact: true })).toHaveCount(1)
+  const accessibility = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(accessibility.violations.filter((violation) => violation.impact === 'critical' || violation.impact === 'serious')).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  if (testInfo.project.name === 'desktop') {
+    expect(await region.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true)
+    await region.focus()
+    await page.keyboard.press('End')
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
+  } else {
+    expect(await region.evaluate((node) => node.scrollHeight === node.clientHeight)).toBe(true)
+    await page.getByRole('button', { name: 'Sign out' }).scrollIntoViewIfNeeded()
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
+  }
+  await region.locator('.category-row').filter({ hasText: 'Orphan' }).getByRole('button', { name: 'Edit' }).click()
+  await expect(page.getByLabel('Parent category')).toHaveValue('999')
+  await expect(page.getByRole('option', { name: 'Unavailable parent (ID 999)' })).toBeAttached()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Dining')
+  await page.getByLabel('Parent category').selectOption('1')
+  reject = true
+  await page.getByRole('button', { name: 'Add category' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Category rejected.')
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Dining')
+  await expect(page.getByLabel('Parent category')).toHaveValue('1')
+  reject = false
+  await page.getByRole('button', { name: 'Add category' }).click()
+  await expect(food.locator('ul').getByText('Dining', { exact: true })).toBeVisible()
+  await region.locator('.category-row').filter({ hasText: 'Dining' }).getByRole('button', { name: 'Edit' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Restaurants')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(food.locator('ul').getByText('Restaurants', { exact: true })).toBeVisible()
+  await region.locator('.category-row').filter({ hasText: /^TravelEdit$/ }).getByRole('button', { name: 'Edit' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Trips')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(region.getByText('Trips', { exact: true })).toBeVisible()
+  await page.getByLabel('Name', { exact: true }).fill('Home')
+  await page.getByRole('button', { name: 'Add category' }).click()
+  await expect(region.getByText('Home', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Transactions', exact: true }).click()
+  await page.getByRole('button', { name: 'Add transactions' }).click()
+  await expect(page.getByRole('combobox', { name: 'Category' }).getByRole('option', { name: 'Food, Restaurants' })).toBeAttached()
+  await expect(page.getByRole('combobox', { name: 'Category' }).getByRole('option', { name: 'Trips, Other' })).toBeAttached()
 })
 
 test('budget saves show confirmed feedback and retain failed or uncertain input', async ({ page }) => {
