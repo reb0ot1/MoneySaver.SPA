@@ -100,6 +100,7 @@ export const api = {
   deleteTransaction: (id: string) => request<void>(`/api/transaction/remove/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   budgets: (page: number, pageSize: number) => request<Page<Budget>>(`/api/budget/all?page=${page}&pageSize=${pageSize}`),
   activeBudget: () => request<Budget>('/api/budget/inuse'),
+  budget: (id: number) => request<Budget | null>(`/api/budget/${id}`),
   budgetItems: (id: number) => request<BudgetItem[]>(`/api/budget/${id}/items`),
   saveBudget: (budget: Budget) => confirmed(budget.id ? put<Budget>(`/api/budget/${budget.id}`, budget) : post<Budget>('/api/budget/add', budget), (result) => result.id > 0),
   addBudgetItem: (id: number, item: Partial<BudgetItem>) => confirmed(post<BudgetItem>(`/api/budget/${id}/additem`, item), (result) => result.id > 0),

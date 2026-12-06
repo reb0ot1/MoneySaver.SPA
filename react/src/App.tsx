@@ -3,6 +3,7 @@ import { Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-route
 import { useQueryClient } from '@tanstack/react-query'
 import { api, getSessionNotice, getToken, setToken, tokenIsCurrent } from './api'
 import { Budgets, Categories, Dashboard, Reports, Transactions } from './pages'
+import { BudgetDetails } from './BudgetDetails'
 
 function subscribe(callback: () => void) {
   window.addEventListener('session-change', callback)
@@ -71,7 +72,7 @@ export default function App() {
     <Route path="*" element={authenticated ? <div className="shell">
       <aside><Link className="brand" to="/">◈ MoneySaver</Link><p className="sidebar-label">YOUR FINANCES</p>
         <nav aria-label="Main navigation">
-          <NavLink end to="/">Overview</NavLink><NavLink to="/transactions">Transactions</NavLink><NavLink to="/budgets">Budgets</NavLink><NavLink to="/reports">Reports</NavLink><NavLink to="/categories">Categories</NavLink>
+          <NavLink end to="/">Overview</NavLink><NavLink to="/transactions">Transactions</NavLink><NavLink to="/budgets">Budgets</NavLink><NavLink to="/budget">Budget in use</NavLink><NavLink to="/reports">Reports</NavLink><NavLink to="/categories">Categories</NavLink>
         </nav>
         <button className="secondary logout" onClick={() => { queryClient.clear(); setToken(null) }}>Sign out</button>
       </aside>
@@ -79,7 +80,8 @@ export default function App() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/transactions" element={<Transactions />} />
         <Route path="/budgets" element={<Budgets />} />
-        <Route path="/budget" element={<Navigate to="/budgets" replace />} />
+        <Route path="/budget" element={<BudgetDetails active />} />
+        <Route path="/budgets/:id" element={<BudgetDetails key="selected" />} />
         <Route path="/reports" element={<Reports />} />
         <Route path="/report" element={<Navigate to="/reports" replace />} />
         <Route path="/categories" element={<Categories />} />

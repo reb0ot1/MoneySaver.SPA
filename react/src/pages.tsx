@@ -5,7 +5,7 @@ import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAx
 import { api, ApiError } from './api'
 import { categoryName } from './types'
 import { Dialog } from './Dialog'
-import type { Budget, BudgetItem, Category, ChartData, Transaction } from './types'
+import type { Budget, Category, ChartData, Transaction } from './types'
 
 const money = (value: number) => new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
 const today = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
@@ -192,14 +192,8 @@ export function Budgets() {
   const client = useQueryClient()
   const [page, setPage] = useState(1)
   const budgets = useQuery({ queryKey: ['budgets', page], queryFn: () => api.budgets(page, 20) })
-  const categories = useQuery({ queryKey: ['categories'], queryFn: api.categories })
-  const [selected, setSelected] = useState<Budget | null>(null)
   const [form, setForm] = useState<Budget>(emptyBudget())
   const [saveNotice, setSaveNotice] = useState('')
-  const [itemCategory, setItemCategory] = useState('')
-  const [limit, setLimit] = useState('')
-  const [editItem, setEditItem] = useState<BudgetItem | null>(null)
-  const items = useQuery({ queryKey: ['budget-items', selected?.id], queryFn: () => api.budgetItems(selected!.id), enabled: !!selected?.id })
   useEffect(() => {
     if (!saveNotice) return
     const timer = window.setTimeout(() => setSaveNotice(''), 6000)
@@ -208,15 +202,12 @@ export function Budgets() {
   async function refresh() { await Promise.all([client.invalidateQueries({ queryKey: ['budgets'] }), client.invalidateQueries({ queryKey: ['budget'] }), client.invalidateQueries({ queryKey: ['budget-items'] })]) }
   const save = useMutation({
     mutationFn: (budget: Budget) => api.saveBudget({ ...budget, startDate: `${dateOnly(budget.startDate)}T00:00:00`, endDate: `${dateOnly(budget.endDate)}T23:59:59.999` }),
-    onSuccess: async (result, submitted) => {
+    onSuccess: async (_result, submitted) => {
       await refresh()
       setForm(emptyBudget())
-      if (selected?.id === result.id) setSelected(result)
       setSaveNotice(submitted.id ? 'Budget updated.' : 'Budget created.')
     },
   })
-  const saveItem = useMutation({ mutationFn: () => editItem ? api.updateBudgetItem(selected!.id, { ...editItem, transactionCategoryId: Number(itemCategory), limitAmount: Number(limit) }) : api.addBudgetItem(selected!.id, { transactionCategoryId: Number(itemCategory), limitAmount: Number(limit) }), onSuccess: async () => { await refresh(); setItemCategory(''); setLimit(''); setEditItem(null) } })
-  const remove = useMutation({ mutationFn: (id: number) => api.removeBudgetItem(selected!.id, id), onSuccess: refresh })
   function editBudget(budget: Budget) { save.reset(); setSaveNotice(''); setForm(budget) }
   function cancelEdit() { save.reset(); setForm(emptyBudget()) }
   return <><Header title="Budgets" description="Make a plan, then follow your progress." />
@@ -232,15 +223,9 @@ export function Budgets() {
       <div className="actions"><button>{save.isPending ? 'Saving…' : 'Save budget'}</button>{form.id !== 0 && <button type="button" className="secondary" onClick={cancelEdit}>Cancel</button>}</div>
       </fieldset>
     </form></section>
-    <section className="card"><h2>Your budgets</h2><QueryState loading={budgets.isLoading} error={budgets.error} />{budgets.data && (budgets.data.result?.length ? <div className="budget-list" role="region" aria-label="Budget list" tabIndex={0}><ul className="clean-list">{budgets.data.result.map((b) => <li key={b.id}><span><strong>{b.name}</strong>{b.isInUse && <span className="badge">In use</span>}<small>{dateOnly(b.startDate)} – {dateOnly(b.endDate)}</small></span><span className="actions"><button className="secondary small" onClick={() => setSelected(b)}>Details</button><button className="secondary small" onClick={() => editBudget(b)} disabled={save.isPending}>Edit</button></span></li>)}</ul></div> : <p className="muted">No budgets yet.</p>)}
+    <section className="card"><h2>Your budgets</h2><QueryState loading={budgets.isLoading} error={budgets.error} />{budgets.data && (budgets.data.result?.length ? <div className="budget-list" role="region" aria-label="Budget list" tabIndex={0}><ul className="clean-list">{budgets.data.result.map((b) => <li key={b.id}><span><strong>{b.name}</strong>{b.isInUse && <span className="badge">In use</span>}<small>{dateOnly(b.startDate)} – {dateOnly(b.endDate)}</small></span><span className="actions"><Link to={`/budgets/${b.id}`}>Details</Link><button className="secondary small" onClick={() => editBudget(b)} disabled={save.isPending}>Edit</button></span></li>)}</ul></div> : <p className="muted">No budgets yet.</p>)}
       {budgets.data && <div className="actions"><button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page}</span><button className="secondary" disabled={page * 20 >= budgets.data.totalCount} onClick={() => setPage(page + 1)}>Next</button></div>}
     </section></div>
-    {selected && <section className="card"><div className="card-heading"><h2>{selected.name}: category limits</h2><button className="secondary" onClick={() => setSelected(null)}>Close</button></div><QueryState loading={items.isLoading} error={items.error} /><Notice error={categories.error} /><Notice error={remove.error} />
-      {items.data && <><p className="error">The current API omits budget categories with no spending. This list and its totals may be incomplete; copying budget items is unavailable until the API is corrected.</p><div className="table-wrap"><table><thead><tr><th>Category</th><th>Limit</th><th>Spent</th><th>Left</th><th>Progress</th><th>Actions</th></tr></thead><tbody>{items.data.map((item) => <tr key={item.id}><td>{categories.data ? categoryName(categories.data, item.transactionCategoryId) : item.transactionCategoryName}</td><td>{money(item.limitAmount)}</td><td>{money(item.spentAmount)}</td><td>{money(item.limitAmount - item.spentAmount)}</td><td>{item.limitAmount ? `${money(item.spentAmount / item.limitAmount * 100)}%` : '—'}</td><td><button className="secondary small" onClick={() => { setEditItem(item); setItemCategory(String(item.transactionCategoryId)); setLimit(String(item.limitAmount)) }}>Edit</button> <button className="secondary small" onClick={() => { if (window.confirm('Remove this budget item?')) remove.mutate(item.id) }}>Remove</button></td></tr>)}</tbody></table></div>
-        <p><strong>Shown items only:</strong> limit {money(items.data.reduce((sum, i) => sum + i.limitAmount, 0))} · spent {money(items.data.reduce((sum, i) => sum + i.spentAmount, 0))} · left {money(items.data.reduce((sum, i) => sum + i.limitAmount - i.spentAmount, 0))}</p>
-      </>}
-      {categories.data?.length ? <form className="stack" onSubmit={(e) => { e.preventDefault(); saveItem.mutate() }}><h3>{editItem ? 'Edit limit' : 'Add a category limit'}</h3><div className="row"><label>Category<select required value={itemCategory} onChange={(e) => setItemCategory(e.target.value)}><option value="">Select category</option>{categories.data.map((c) => <option key={c.transactionCategoryId} value={c.transactionCategoryId}>{categoryName(categories.data, c.transactionCategoryId)}</option>)}</select></label><label>Limit<input type="number" min="0" step="any" required value={limit} onChange={(e) => setLimit(e.target.value)} /></label></div><Notice error={saveItem.error} /><div className="actions"><button disabled={saveItem.isPending}>Save limit</button>{editItem && <button type="button" className="secondary" onClick={() => { setEditItem(null); setItemCategory(''); setLimit('') }}>Cancel</button>}</div></form> : <p>Add a <Link to="/categories">category</Link> to create budget items.</p>}
-    </section>}
   </>
 }
 

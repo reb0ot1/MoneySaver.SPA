@@ -79,7 +79,7 @@ The React preview currently connects to the existing development services. The z
 
 ## 3. Budget in use and budget details
 
-**Status:** Not started.
+**Status:** Implemented; awaiting manual review.
 
 **Goal:** Provide a dedicated view of the active budget rather than showing its details at the bottom of the Budgets page.
 
@@ -90,8 +90,8 @@ The React preview currently connects to the existing development services. The z
 - Show prominent, clearly labeled **Limit**, **Spent**, and **Left** summary values above the category list. Mark totals as incomplete if the deployed API cannot guarantee a complete item list. Left can be negative and must not be hidden or presented as a positive value.
 - Open add-category-limit and edit-item forms in modal dialogs. Preserve category selection, limit validation, cancellation, per-request error/uncertainty handling, and refresh after confirmed changes. Keep removal available with confirmation.
 - Show each item's **percentage spent** numerically and with a progress bar or chart. As requested, larger percentages are green, middle percentages yellow, and lower percentages red. **Provisional presentation thresholds:** below 33% red, 33% to below 67% yellow, 67% and above green. Label this as percentage *spent*, not financial health or remaining budget.
-- Spending over the limit must still be explicitly labeled **Over budget**, with its actual percentage and negative amount left; the bar may cap visually at 100%, but must not hide the excess. For a zero limit, show the spent amount and “Not applicable” for the percentage rather than divide by zero. Do not rely on color alone; provide accessible text and a non-color indicator.
-- Keep budget copying disabled until complete source data and safe partial-result handling are verified against the deployed API.
+- Spending over the limit must be explicitly labeled **Over budget**, with its actual percentage in red and negative amount left. Show an empty bar for over-budget items without presenting it as 0% spent to assistive technology. Exactly 100% is not over budget. For a zero limit, show the spent amount and “Not applicable” for the percentage rather than divide by zero. Do not rely on color alone; provide accessible text and a non-color indicator.
+- Keep budget copying disabled until complete source data and safe copy/recovery behavior are verified against the deployed API. See `BUDGET_COPY_SPECIFICATION.md` for the separate future implementation specification.
 
 ### Acceptance and verification
 
@@ -99,6 +99,15 @@ The React preview currently connects to the existing development services. The z
 2. Add and edit limits from accessible dialogs, preserve values on failures, and confirm before removal.
 3. Summary values match the returned items and clearly indicate incomplete data when applicable. Test zero limits, no spending, threshold boundaries, and spending above the limit; meaning remains clear without color.
 4. Long lists and mobile views remain usable without hiding navigation or Sign out.
+
+### Implementation result — 2026-12-06
+
+- Added **Budget in use** at `/budget` and selected-budget details at `/budgets/:id`. Details are fetched by ID, including on reload; an inactive budget's item writes target that budget, not the active one. API errors are displayed separately from empty or missing-budget responses.
+- Moved category-limit management to the details pages. Add and edit use accessible dialogs; removal requires confirmation. Unsaved or uncertain work prompts before dismissal or navigation, in-flight writes cannot be dismissed, and uncertain writes cannot be retried from the same dialog. The item list is refreshed after uncertain outcomes for review. A removal response is described as a request to verify, since older API deployments may return success-shaped errors.
+- Summary cards display totals for the returned items, explicitly marked potentially incomplete. Percentage-spent bars use the specified red/yellow/green thresholds; numeric labels, zero-limit handling, negative balances and an explicit over-budget label remain visible. Copying remains disabled.
+- Build, lint and 12 unit/component tests passed. Mocked desktop/mobile browser checks cover active and selected routes, reload, empty/error states, thresholds, totals, zero and overspending, keyboard focus, uncertain saves, selected-budget writes, removal confirmation and long lists. Focused Firefox desktop checks passed. The opt-in disposable-service journey was updated but not run against real services in this step.
+- The preview still uses the existing development API, which can omit unspent categories or return misleading success responses. Total completeness and delete confirmation remain backend/deployment limitations; manual accessibility and real-device review are still needed.
+- Review adjustment: show an empty bar and red percentage for spending above the limit, retaining the actual percentage, negative balance and **Over budget** text. The empty visual bar is hidden from assistive technology to avoid reporting an incorrect 0%; exactly 100% remains a full bar.
 
 ## 4. Reports
 

@@ -11,7 +11,7 @@ async function mockBackend(page: Page) {
   const categories: Category[] = [{ transactionCategoryId: 1, name: 'Food', parentId: null }]
   const transactions: Transaction[] = []
   const budgets: Budget[] = []
-  const items: BudgetItem[] = []
+  const items = new Map<number, BudgetItem[]>()
   const token = `header.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.signature`
   await page.route(/\/(?:api|identity)\//i, async (route: Route) => {
     const request = route.request()
@@ -46,10 +46,24 @@ async function mockBackend(page: Page) {
       const index = budgets.findIndex((b) => b.id === body.id)
       budgets[index] = body
       result = body
-    } else if (/^\/api\/budget\/\d+\/items$/.test(url.pathname)) result = items
+    } else if (/^\/api\/budget\/\d+$/.test(url.pathname) && method === 'GET') {
+      result = budgets.find((b) => b.id === Number(url.pathname.split('/')[3])) ?? null
+    } else if (/^\/api\/budget\/\d+\/items$/.test(url.pathname)) result = items.get(Number(url.pathname.split('/')[3])) ?? []
     else if (/^\/api\/budget\/\d+\/additem$/.test(url.pathname)) {
-      result = { ...body, id: items.length + 1, transactionCategoryName: 'Food', spentAmount: 12, progress: 12 }
-      items.push(result as BudgetItem)
+      const id = Number(url.pathname.split('/')[3])
+      const list = items.get(id) ?? []
+      result = { ...body, id: list.length + 1, transactionCategoryName: 'Food', spentAmount: 12, progress: 12 }
+      list.push(result as BudgetItem)
+      items.set(id, list)
+    } else if (/^\/api\/budget\/\d+\/updateitem\/\d+$/i.test(url.pathname) && method === 'PUT') {
+      const list = items.get(Number(url.pathname.split('/')[3])) ?? []
+      const index = list.findIndex((entry) => entry.id === body.id)
+      list[index] = body
+      result = body
+    } else if (/^\/api\/budget\/\d+\/removeitem\/\d+$/i.test(url.pathname) && method === 'DELETE') {
+      const list = items.get(Number(url.pathname.split('/')[3])) ?? []
+      const index = list.findIndex((entry) => entry.id === Number(url.pathname.split('/')[5]))
+      if (index >= 0) list.splice(index, 1)
     } else if (url.pathname === '/api/reports/expenses') result = [{ name: 'Food', amount: 12 }]
     else if (url.pathname === '/api/reports/expensesperiod' || url.pathname === '/api/reports/expensesbycategories') result = { categories: ['January'], series: [{ name: 'Food', data: [12] }] }
     else { status = 404; result = `Unexpected ${method} ${url.pathname}` }
@@ -91,12 +105,13 @@ test('login, categories, transaction, budget, reports and logout', async ({ page
   await page.getByLabel('Name', { exact: true }).fill('Monthly plan')
   await page.getByRole('button', { name: 'Save budget' }).click()
   await expect(page.getByText('Monthly plan')).toBeVisible()
-  await page.getByRole('button', { name: 'Details' }).click()
-  await expect(page.getByText(/current API omits budget categories/)).toBeVisible()
+  await page.getByRole('link', { name: 'Details' }).click()
+  await expect(page.getByText(/current API may omit budget categories/)).toBeVisible()
+  await page.getByRole('button', { name: 'Add category limit' }).click()
   await page.getByRole('combobox', { name: 'Category' }).selectOption('1')
-  await page.getByLabel('Limit').fill('100')
+  await page.getByLabel('Limit', { exact: true }).fill('100')
   await page.getByRole('button', { name: 'Save limit' }).click()
-  await expect(page.getByText('Shown items only:')).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'Food' })).toContainText('100.00')
   await page.getByRole('link', { name: 'Reports', exact: true }).click()
   await page.getByRole('button', { name: 'Apply filters' }).click()
   await expect(page.getByRole('heading', { name: 'Spending over time' })).toBeVisible()
@@ -255,6 +270,10 @@ test('long budget lists retain paging, details, editing and navigation', async (
     const start = (Number(url.searchParams.get('page')) - 1) * 20
     await route.fulfill({ json: { result: budgets.slice(start, start + 20), totalCount: budgets.length } })
   })
+  await page.route(/\/api\/budget\/\d+$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    await route.fulfill({ json: budgets.find((b) => b.id === Number(new URL(route.request().url()).pathname.split('/')[3])) ?? null })
+  })
   await page.goto('/login')
   await page.getByLabel('Email').fill('demo@example.test')
   await page.getByLabel('Password').fill('not-a-real-password')
@@ -272,17 +291,182 @@ test('long budget lists retain paging, details, editing and navigation', async (
     await page.getByRole('button', { name: 'Sign out' }).scrollIntoViewIfNeeded()
     await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
   }
-  await page.getByRole('listitem').filter({ hasText: /^Plan 1In use/ }).getByRole('button', { name: 'Details' }).click()
-  await expect(page.getByRole('heading', { name: 'Plan 1: category limits' })).toBeVisible()
+  await page.getByRole('listitem').filter({ hasText: /^Plan 1In use/ }).getByRole('link', { name: 'Details' }).click()
+  await expect(page.getByRole('heading', { name: 'Plan 1', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Manage budgets' }).click()
   await page.getByRole('button', { name: 'Next', exact: true }).click()
   await expect(page.getByText('Page 2', { exact: true })).toBeVisible()
   const last = page.getByRole('listitem').filter({ hasText: 'Plan 21' })
-  await last.getByRole('button', { name: 'Details' }).click()
-  await expect(page.getByRole('heading', { name: 'Plan 21: category limits' })).toBeVisible()
-  await last.getByRole('button', { name: 'Edit' }).click()
+  await last.getByRole('link', { name: 'Details' }).click()
+  await expect(page.getByRole('heading', { name: 'Plan 21', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Manage budgets' }).click()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await page.getByRole('listitem').filter({ hasText: 'Plan 21' }).getByRole('button', { name: 'Edit' }).click()
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Plan 21')
   await page.getByRole('button', { name: 'Previous', exact: true }).click()
   await expect(page.getByText('Page 1', { exact: true })).toBeVisible()
+})
+
+test('budget details show spending thresholds and distinguish active, selected and missing budgets', async ({ page }) => {
+  const active = { id: 1, name: 'Active plan', startDate: '2026-01-01', endDate: '2026-01-31', budgetType: 1, isInUse: true }
+  const selected = { ...active, id: 2, name: 'Other plan', isInUse: false }
+  const spending = [0, 32, 33, 66, 67, 100, 125]
+  await page.route(/\/api\/budget\/(?:inuse|2|3|2\/items)$/, async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/inuse')) return route.fulfill({ json: active })
+    if (path.endsWith('/2/items')) return route.fulfill({ json: [...spending.map((value, i) => ({ id: i + 1, transactionCategoryId: i + 1, transactionCategoryName: `Category ${i + 1}`, limitAmount: 100, spentAmount: value, progress: value })), { id: 8, transactionCategoryId: 8, transactionCategoryName: 'Zero', limitAmount: 0, spentAmount: 5, progress: 0 }] })
+    await route.fulfill({ json: path.endsWith('/2') ? selected : null })
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Budget in use' }).click()
+  await expect(page.getByRole('heading', { name: 'Active plan' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Active plan' })).toBeVisible()
+  await page.goto('/budgets/2')
+  await expect(page.getByRole('heading', { name: 'Other plan' })).toBeVisible()
+  await expect(page.getByText(/Totals include shown items only/)).toBeVisible()
+  await expect(page.locator('.budget-summary')).toContainText('700.00')
+  await expect(page.locator('.budget-summary')).toContainText('428.00')
+  await expect(page.locator('.budget-summary')).toContainText('272.00')
+  const rows = page.getByRole('row')
+  for (const [index, color] of ['low', 'low', 'middle', 'middle', 'high', 'high', 'high'].entries()) {
+    const progress = rows.nth(index + 1).locator('progress')
+    await expect(progress).toHaveClass(new RegExp(color))
+    await expect(rows.nth(index + 1)).toContainText(`${spending[index]!.toFixed(2)}% spent`)
+  }
+  await expect(rows.nth(6).locator('progress')).toHaveJSProperty('value', 100)
+  await expect(rows.nth(6)).not.toContainText('Over budget')
+  await expect(rows.nth(7)).toContainText('Over budget')
+  await expect(rows.nth(7)).toContainText('-25.00')
+  await expect(rows.nth(7).locator('progress')).toHaveJSProperty('value', 0)
+  await expect(rows.nth(7).locator('progress')).toHaveAttribute('aria-hidden', 'true')
+  await expect(rows.nth(7).getByText('125.00% spent')).toHaveClass('over-budget-percentage')
+  await expect(rows.nth(8)).toContainText('Not applicable')
+  await expect(rows.nth(8)).toContainText('Over budget')
+  await page.getByRole('button', { name: 'Add category limit' }).click()
+  await page.getByRole('combobox', { name: 'Category' }).selectOption('1')
+  await page.getByLabel('Limit', { exact: true }).fill('100')
+  const write = page.waitForRequest((request) => request.url().endsWith('/api/budget/2/additem') && request.method() === 'POST')
+  await page.getByRole('button', { name: 'Save limit' }).click()
+  await write
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.goto('/budgets/3')
+  await expect(page.getByText('Budget not found.')).toBeVisible()
+})
+
+test('long budget item lists remain accessible without hiding navigation', async ({ page }, testInfo) => {
+  const budget = { id: 8, name: 'Long plan', startDate: '2026-01-01', endDate: '2026-01-31', budgetType: 1, isInUse: true }
+  await page.route(/\/api\/budget\/(?:inuse|8\/items)$/, async (route) => {
+    if (route.request().url().endsWith('/inuse')) return route.fulfill({ json: budget })
+    await route.fulfill({ json: Array.from({ length: 25 }, (_, i) => ({ id: i + 1, transactionCategoryId: i + 1, transactionCategoryName: `Category ${i + 1}`, limitAmount: 100, spentAmount: i, progress: i })) })
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Budget in use' }).click()
+  const region = page.getByRole('region', { name: 'Budget category limits' })
+  await expect(region).toBeVisible()
+  if (testInfo.project.name === 'desktop') {
+    expect(await region.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true)
+    await region.focus()
+    await page.keyboard.press('End')
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
+  } else {
+    expect(await region.evaluate((node) => node.scrollHeight === node.clientHeight)).toBe(true)
+    await page.getByRole('button', { name: 'Sign out' }).scrollIntoViewIfNeeded()
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
+  }
+  await expect(page.getByRole('row').last().getByRole('button', { name: 'Edit' })).toBeAttached()
+})
+
+test('active budget handles empty and service-error states separately', async ({ page }) => {
+  let serviceError = false
+  await page.route(/\/api\/budget\/inuse$/, async (route) => {
+    if (serviceError) return route.fulfill({ status: 400, json: 'Budget service failed.' })
+    await route.fulfill({ json: { id: 0 } })
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Budget in use' }).click()
+  await expect(page.getByText('No budget is in use.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Manage budgets' })).toBeVisible()
+  serviceError = true
+  await page.reload()
+  await expect(page.getByRole('alert')).toHaveText('Budget service failed.')
+  await expect(page.getByText('No budget is in use.')).toHaveCount(0)
+})
+
+test('budget item dialogs preserve uncertain writes and confirm removal', async ({ page }) => {
+  let additions = 0
+  let removals = 0
+  let fail = true
+  await page.route(/\/api\/budget\/1\/(?:additem|removeitem\/1)$/, async (route) => {
+    if (route.request().method() === 'POST') {
+      additions++
+      if (fail) return route.fulfill({ status: 503, json: 'Temporarily unavailable.' })
+    } else removals++
+    await route.fallback()
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Budgets', exact: true }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Plan')
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await page.getByRole('link', { name: 'Details' }).click()
+  const add = page.getByRole('button', { name: 'Add category limit' })
+  await add.click()
+  const dialog = page.getByRole('dialog', { name: 'Add category limit' })
+  await dialog.getByLabel('Category').selectOption('1')
+  await dialog.getByLabel('Limit').fill('50')
+  const accessibility = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(accessibility.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious')).toEqual([])
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Tab')
+    expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true)
+  }
+  await page.goBack()
+  await expect(page.getByRole('dialog', { name: 'Discard this work?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(dialog.getByLabel('Limit')).toHaveValue('50')
+  await dialog.getByRole('button', { name: 'Save limit' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('Temporarily unavailable.')
+  await expect(dialog.getByLabel('Limit')).toHaveValue('50')
+  await expect(dialog.getByRole('button', { name: 'Save limit' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Discard this work?' })).toBeVisible()
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(dialog.getByLabel('Limit')).toHaveValue('50')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Discard and close' }).click()
+  await expect(add).toBeFocused()
+  expect(additions).toBe(1)
+  fail = false
+  await add.click()
+  await page.getByRole('combobox', { name: 'Category' }).selectOption('1')
+  await page.getByLabel('Limit', { exact: true }).fill('100')
+  await page.getByRole('button', { name: 'Save limit' }).click()
+  const row = page.getByRole('row').filter({ hasText: 'Food' })
+  await expect(row).toContainText('100.00')
+  await row.getByRole('button', { name: 'Edit' }).click()
+  await page.getByLabel('Limit', { exact: true }).fill('120')
+  await page.getByRole('button', { name: 'Save limit' }).click()
+  await expect(row).toContainText('120.00')
+  await row.getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  expect(removals).toBe(0)
+  await row.getByRole('button', { name: 'Remove' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove limit' }).click()
+  await expect(row).toHaveCount(0)
+  expect(removals).toBe(1)
+  await expect(page.getByRole('status')).toContainText('verify')
 })
 
 test('transaction dialogs protect changes and long activity keeps navigation reachable', async ({ page }, testInfo) => {

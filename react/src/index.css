@@ -26,6 +26,7 @@ aside { background: #153f38; color: #dcece3; padding: 30px 20px; display: flex; 
   .shell > aside { position: sticky; top: 0; height: 100dvh; overflow-y: auto; }
   .transaction-table { max-height: max(220px, calc(100dvh - 350px)); overflow: auto; }
   .budget-list { max-height: max(220px, calc(100dvh - 350px)); overflow-y: auto; }
+  .budget-item-list { max-height: max(220px, calc(100dvh - 400px)); overflow: auto; }
 }
 .brand { color: inherit; font-size: 1.3rem; font-weight: 800; letter-spacing: -.04em; }
 .sidebar-label { font-size: .7rem; font-weight: 700; letter-spacing: .12em; color: #a4c4b8; margin: 0; }
@@ -44,6 +45,15 @@ nav a:hover { background: #28574e; text-decoration: none; }
 .budget-fields p { margin-bottom: 0; }
 .budget-list li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .success-notice { display: inline-block; background: #e1f3e9; color: #205d3f; padding: 10px 14px; border-radius: 8px; }
+.budget-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.budget-summary div { background: #f2f7f4; border-radius: 8px; padding: 14px; }
+.budget-summary span, .budget-summary strong { display: block; }
+.budget-summary strong { font-size: 1.4rem; overflow-wrap: anywhere; }
+.budget-progress { display: block; width: 120px; height: 12px; accent-color: #9c3d2c; }
+.budget-progress.middle { accent-color: #b38300; }
+.budget-progress.high { accent-color: #2c7150; }
+.over-budget, .over-budget-percentage { color: #9c3d2c; }
+.over-budget { display: block; }
 .card { background: white; border: 1px solid #e0e9e3; border-radius: 14px; padding: 24px; margin-bottom: 20px; box-shadow: 0 4px 20px #20443808; min-width: 0; }
 .card-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
 .card-heading h2 { margin: 0; }
