@@ -50,7 +50,7 @@ The React preview currently connects to the existing development services. The z
 
 ## 2. Budgets
 
-**Status:** Not started.
+**Status:** Implemented; awaiting manual review.
 
 **Goal:** Make budget creation and the budget list compact, navigable and clear.
 
@@ -67,6 +67,15 @@ The React preview currently connects to the existing development services. The z
 1. Create and edit a budget on desktop and mobile; the form is compact, validation remains clear, and a confirmed save produces a visible, announced success notification.
 2. Failed or uncertain saves do not display success or discard entered values.
 3. Populate enough budgets to overflow: list scrolling, paging, details and edit work, and Sign out remains reachable.
+
+### Implementation result — 2026-12-06
+
+- Made the budget form compact and independently sized rather than stretching with the list. Retained all fields and activation through editing; form controls are disabled during a save.
+- Bounded the budget list on desktop with keyboard-accessible scrolling and kept pagination outside the scrolling region. On mobile the list grows naturally with the page. Active and non-active budget details remain on this page until the next specification.
+- Added a six-second, accessible status notification for a confirmed create or edit. Failed and uncertain saves retain form values; uncertain responses also warn the user to check the list before retrying.
+- React build and lint passed, as did 12 unit/component tests and 14 mocked desktop/mobile browser tests, including success, failure, uncertainty, list overflow, paging, details and editing. Browser checks do not replace manual or real-device review.
+- Added focused mocked desktop/mobile browser checks for invalid date ranges preventing writes, success-notice expiry, disabling controls during an in-flight edit, and retaining edited values after an uncertain 503 response. All 10 budget-related browser checks passed.
+- The running preview still uses the existing development backend; API responses that incorrectly report success can still produce misleading confirmations. Its budget-item completeness warning and disabled copying remain in place. Activation is not atomic under concurrent requests or failure; dedicated budget details are deferred to specification 3.
 
 ## 3. Budget in use and budget details
 

@@ -195,23 +195,44 @@ export function Budgets() {
   const categories = useQuery({ queryKey: ['categories'], queryFn: api.categories })
   const [selected, setSelected] = useState<Budget | null>(null)
   const [form, setForm] = useState<Budget>(emptyBudget())
+  const [saveNotice, setSaveNotice] = useState('')
   const [itemCategory, setItemCategory] = useState('')
   const [limit, setLimit] = useState('')
   const [editItem, setEditItem] = useState<BudgetItem | null>(null)
   const items = useQuery({ queryKey: ['budget-items', selected?.id], queryFn: () => api.budgetItems(selected!.id), enabled: !!selected?.id })
+  useEffect(() => {
+    if (!saveNotice) return
+    const timer = window.setTimeout(() => setSaveNotice(''), 6000)
+    return () => window.clearTimeout(timer)
+  }, [saveNotice])
   async function refresh() { await Promise.all([client.invalidateQueries({ queryKey: ['budgets'] }), client.invalidateQueries({ queryKey: ['budget'] }), client.invalidateQueries({ queryKey: ['budget-items'] })]) }
-  const save = useMutation({ mutationFn: () => api.saveBudget({ ...form, startDate: `${dateOnly(form.startDate)}T00:00:00`, endDate: `${dateOnly(form.endDate)}T23:59:59.999` }), onSuccess: async (result) => { await refresh(); setForm(emptyBudget()); if (selected?.id === result.id) setSelected(result) } })
+  const save = useMutation({
+    mutationFn: (budget: Budget) => api.saveBudget({ ...budget, startDate: `${dateOnly(budget.startDate)}T00:00:00`, endDate: `${dateOnly(budget.endDate)}T23:59:59.999` }),
+    onSuccess: async (result, submitted) => {
+      await refresh()
+      setForm(emptyBudget())
+      if (selected?.id === result.id) setSelected(result)
+      setSaveNotice(submitted.id ? 'Budget updated.' : 'Budget created.')
+    },
+  })
   const saveItem = useMutation({ mutationFn: () => editItem ? api.updateBudgetItem(selected!.id, { ...editItem, transactionCategoryId: Number(itemCategory), limitAmount: Number(limit) }) : api.addBudgetItem(selected!.id, { transactionCategoryId: Number(itemCategory), limitAmount: Number(limit) }), onSuccess: async () => { await refresh(); setItemCategory(''); setLimit(''); setEditItem(null) } })
   const remove = useMutation({ mutationFn: (id: number) => api.removeBudgetItem(selected!.id, id), onSuccess: refresh })
-  return <><Header title="Budgets" description="Make a plan, then follow your progress." /><div className="cards">
-    <section className="card"><h2>{form.id ? 'Edit budget' : 'Create budget'}</h2><form className="stack" onSubmit={(e) => { e.preventDefault(); if (dateOnly(form.startDate) > dateOnly(form.endDate)) return; save.mutate() }}>
+  function editBudget(budget: Budget) { save.reset(); setSaveNotice(''); setForm(budget) }
+  function cancelEdit() { save.reset(); setForm(emptyBudget()) }
+  return <><Header title="Budgets" description="Make a plan, then follow your progress." />
+    <div role="status" aria-live="polite" aria-atomic="true">{saveNotice && <p className="success-notice">{saveNotice}</p>}</div>
+    <div className="cards budget-cards">
+    <section className="card"><h2>{form.id ? 'Edit budget' : 'Create budget'}</h2><form className="stack budget-form" onSubmit={(e) => { e.preventDefault(); if (dateOnly(form.startDate) > dateOnly(form.endDate)) return; setSaveNotice(''); save.mutate(form) }}>
+      <fieldset disabled={save.isPending} className="budget-fields">
       <label>Name<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
       <div className="row"><label>Start date<input type="date" required value={dateOnly(form.startDate)} onChange={(e) => setForm({ ...form, startDate: e.target.value })} /></label><label>End date<input type="date" required min={dateOnly(form.startDate)} value={dateOnly(form.endDate)} onChange={(e) => setForm({ ...form, endDate: e.target.value })} /></label></div>
       <label>Type<select value={form.budgetType} onChange={(e) => setForm({ ...form, budgetType: Number(e.target.value) })}>{budgetTypes.map((name, i) => <option key={name} value={i}>{name}</option>)}</select></label>
       {form.id ? <label className="checkbox"><input type="checkbox" checked={form.isInUse} onChange={(e) => setForm({ ...form, isInUse: e.target.checked })} /> Set as in use</label> : <p className="muted">Create the budget first, then edit it to set it in use.</p>}<Notice error={save.error} />
-      <div className="actions"><button disabled={save.isPending}>Save budget</button>{form.id !== 0 && <button type="button" className="secondary" onClick={() => setForm(emptyBudget())}>Cancel</button>}</div>
+      {uncertain(save.error) && <p className="error">The save may have succeeded. Check the budget list before trying again.</p>}
+      <div className="actions"><button>{save.isPending ? 'Saving…' : 'Save budget'}</button>{form.id !== 0 && <button type="button" className="secondary" onClick={cancelEdit}>Cancel</button>}</div>
+      </fieldset>
     </form></section>
-    <section className="card"><h2>Your budgets</h2><QueryState loading={budgets.isLoading} error={budgets.error} />{budgets.data && (budgets.data.result?.length ? <ul className="clean-list">{budgets.data.result.map((b) => <li key={b.id}><span><strong>{b.name}</strong>{b.isInUse && <span className="badge">In use</span>}<small>{dateOnly(b.startDate)} – {dateOnly(b.endDate)}</small></span><span className="actions"><button className="secondary small" onClick={() => setSelected(b)}>Details</button><button className="secondary small" onClick={() => setForm(b)}>Edit</button></span></li>)}</ul> : <p className="muted">No budgets yet.</p>)}
+    <section className="card"><h2>Your budgets</h2><QueryState loading={budgets.isLoading} error={budgets.error} />{budgets.data && (budgets.data.result?.length ? <div className="budget-list" role="region" aria-label="Budget list" tabIndex={0}><ul className="clean-list">{budgets.data.result.map((b) => <li key={b.id}><span><strong>{b.name}</strong>{b.isInUse && <span className="badge">In use</span>}<small>{dateOnly(b.startDate)} – {dateOnly(b.endDate)}</small></span><span className="actions"><button className="secondary small" onClick={() => setSelected(b)}>Details</button><button className="secondary small" onClick={() => editBudget(b)} disabled={save.isPending}>Edit</button></span></li>)}</ul></div> : <p className="muted">No budgets yet.</p>)}
       {budgets.data && <div className="actions"><button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page}</span><button className="secondary" disabled={page * 20 >= budgets.data.totalCount} onClick={() => setPage(page + 1)}>Next</button></div>}
     </section></div>
     {selected && <section className="card"><div className="card-heading"><h2>{selected.name}: category limits</h2><button className="secondary" onClick={() => setSelected(null)}>Close</button></div><QueryState loading={items.isLoading} error={items.error} /><Notice error={categories.error} /><Notice error={remove.error} />

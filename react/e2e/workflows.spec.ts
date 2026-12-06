@@ -143,6 +143,148 @@ test('primary pages have no serious automated accessibility violations or page o
   }
 })
 
+test('budget saves show confirmed feedback and retain failed or uncertain input', async ({ page }) => {
+  let saveResult: 'ok' | 'failure' | 'uncertain' = 'ok'
+  await page.route(/\/api\/budget\/add$/, async (route) => {
+    if (saveResult === 'failure') await route.fulfill({ status: 400, json: 'Budget rejected.' })
+    else if (saveResult === 'uncertain') await route.fulfill({ status: 200, json: null })
+    else await route.fallback()
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Budgets', exact: true }).click()
+  const name = page.getByLabel('Name', { exact: true })
+  await name.fill('Family plan')
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await expect(page.getByRole('status')).toHaveText('Budget created.')
+  const row = page.getByRole('listitem').filter({ hasText: 'Family plan' })
+  await row.getByRole('button', { name: 'Edit' }).click()
+  await name.fill('Updated plan')
+  await page.getByLabel('Set as in use').check()
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await expect(page.getByRole('status')).toHaveText('Budget updated.')
+  await expect(page.getByRole('listitem').filter({ hasText: 'Updated plan' })).toContainText('In use')
+
+  saveResult = 'failure'
+  await name.fill('Keep this input')
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Budget rejected.')
+  await expect(name).toHaveValue('Keep this input')
+  await expect(page.getByRole('status')).toBeEmpty()
+  saveResult = 'uncertain'
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await expect(page.getByRole('alert')).toContainText('did not confirm')
+  await expect(page.getByText('The save may have succeeded. Check the budget list before trying again.')).toBeVisible()
+  await expect(name).toHaveValue('Keep this input')
+  await expect(page.getByRole('status')).toBeEmpty()
+})
+
+test('budget validation prevents invalid writes and success notice expires', async ({ page }) => {
+  let writes = 0
+  await page.route(/\/api\/budget\/add$/, async (route) => {
+    writes++
+    await route.fallback()
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Budgets', exact: true }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Date validation')
+  await page.getByLabel('Start date').fill('2026-02-01')
+  await page.getByLabel('End date').fill('2026-01-01')
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  expect(writes).toBe(0)
+  expect(await page.getByLabel('End date').evaluate((input: HTMLInputElement) => input.validity.rangeUnderflow)).toBe(true)
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Date validation')
+  await page.getByLabel('End date').fill('2026-02-28')
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await expect(page.getByRole('status')).toHaveText('Budget created.')
+  await expect.poll(() => writes).toBe(1)
+  await expect(page.getByRole('status')).toBeEmpty({ timeout: 8000 })
+})
+
+test('budget edit protects pending input and retains it after an uncertain response', async ({ page }) => {
+  let releaseWrite!: () => void
+  const pendingWrite = new Promise<void>((resolve) => { releaseWrite = resolve })
+  let writes = 0
+  await page.route(/^.*\/api\/budget\/\d+$/, async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback()
+    writes++
+    await pendingWrite
+    await route.fulfill({ status: 503, json: 'Service unavailable.' })
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Budgets', exact: true }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Existing plan')
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  await page.getByRole('listitem').filter({ hasText: 'Existing plan' }).getByRole('button', { name: 'Edit' }).click()
+  await page.getByLabel('Name', { exact: true }).fill('Unsaved edit')
+  await page.getByLabel('Set as in use').check()
+  await page.getByRole('button', { name: 'Save budget' }).click()
+  try {
+    await expect(page.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+    await expect(page.getByLabel('Name', { exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    await expect(page.getByRole('listitem').filter({ hasText: 'Existing plan' }).getByRole('button', { name: 'Edit' })).toBeDisabled()
+    expect(writes).toBe(1)
+  } finally {
+    releaseWrite()
+  }
+  await expect(page.getByRole('alert')).toHaveText('Service unavailable.')
+  await expect(page.getByText('The save may have succeeded. Check the budget list before trying again.')).toBeVisible()
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Unsaved edit')
+  await expect(page.getByLabel('Set as in use')).toBeChecked()
+  await expect(page.getByRole('status')).toBeEmpty()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByRole('heading', { name: 'Create budget' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('long budget lists retain paging, details, editing and navigation', async ({ page }, testInfo) => {
+  const budgets = Array.from({ length: 21 }, (_, i) => ({
+    id: i + 1, name: `Plan ${i + 1}`, startDate: '2026-01-01', endDate: '2026-01-31', budgetType: 1, isInUse: i === 0,
+  }))
+  await page.route(/\/api\/budget\/all\?/, async (route) => {
+    const url = new URL(route.request().url())
+    const start = (Number(url.searchParams.get('page')) - 1) * 20
+    await route.fulfill({ json: { result: budgets.slice(start, start + 20), totalCount: budgets.length } })
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Budgets', exact: true }).click()
+  const region = page.getByRole('region', { name: 'Budget list' })
+  await expect(region).toBeVisible()
+  if (testInfo.project.name === 'desktop') {
+    expect(await region.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true)
+    await region.focus()
+    await page.keyboard.press('End')
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
+  } else {
+    expect(await region.evaluate((node) => node.scrollHeight === node.clientHeight)).toBe(true)
+    await page.getByRole('button', { name: 'Sign out' }).scrollIntoViewIfNeeded()
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
+  }
+  await page.getByRole('listitem').filter({ hasText: /^Plan 1In use/ }).getByRole('button', { name: 'Details' }).click()
+  await expect(page.getByRole('heading', { name: 'Plan 1: category limits' })).toBeVisible()
+  await page.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(page.getByText('Page 2', { exact: true })).toBeVisible()
+  const last = page.getByRole('listitem').filter({ hasText: 'Plan 21' })
+  await last.getByRole('button', { name: 'Details' }).click()
+  await expect(page.getByRole('heading', { name: 'Plan 21: category limits' })).toBeVisible()
+  await last.getByRole('button', { name: 'Edit' }).click()
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Plan 21')
+  await page.getByRole('button', { name: 'Previous', exact: true }).click()
+  await expect(page.getByText('Page 1', { exact: true })).toBeVisible()
+})
+
 test('transaction dialogs protect changes and long activity keeps navigation reachable', async ({ page }, testInfo) => {
   let deletes = 0
   await page.route(/\/api\/transaction(?:\/page|\/remove\/.*)$/, async (route) => {
