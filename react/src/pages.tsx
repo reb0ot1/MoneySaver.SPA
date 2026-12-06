@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useBlocker } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, ApiError } from './api'
 import { categoryName } from './types'
 import { Dialog } from './Dialog'
-import type { Budget, Category, ChartData, Transaction } from './types'
+import type { Budget, Category, Transaction } from './types'
 
 const money = (value: number) => new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
 const today = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
@@ -226,31 +225,5 @@ export function Budgets() {
     <section className="card"><h2>Your budgets</h2><QueryState loading={budgets.isLoading} error={budgets.error} />{budgets.data && (budgets.data.result?.length ? <div className="budget-list" role="region" aria-label="Budget list" tabIndex={0}><ul className="clean-list">{budgets.data.result.map((b) => <li key={b.id}><span><strong>{b.name}</strong>{b.isInUse && <span className="badge">In use</span>}<small>{dateOnly(b.startDate)} – {dateOnly(b.endDate)}</small></span><span className="actions"><Link to={`/budgets/${b.id}`}>Details</Link><button className="secondary small" onClick={() => editBudget(b)} disabled={save.isPending}>Edit</button></span></li>)}</ul></div> : <p className="muted">No budgets yet.</p>)}
       {budgets.data && <div className="actions"><button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page}</span><button className="secondary" disabled={page * 20 >= budgets.data.totalCount} onClick={() => setPage(page + 1)}>Next</button></div>}
     </section></div>
-  </>
-}
-
-function Chart({ title, data }: { title: string; data: ChartData }) {
-  const rows = data.categories.map((name, index) => Object.fromEntries([['period', name], ...data.series.map((series) => [series.name, series.data[index]])]))
-  const colors = ['#356b65', '#cb8155', '#7886aa', '#b26d83', '#aa984d']
-  return <section className="card"><h2>{title}</h2>{rows.length ? <><div className="chart"><ResponsiveContainer width="100%" height={280}><BarChart data={rows}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis /><Tooltip /><Legend />{data.series.map((series, index) => <Bar key={series.name} dataKey={series.name} fill={colors[index % colors.length]} />)}</BarChart></ResponsiveContainer></div><details><summary>View chart data as a table</summary><div className="table-wrap"><table><thead><tr><th>Period</th>{data.series.map((s) => <th key={s.name}>{s.name}</th>)}</tr></thead><tbody>{data.categories.map((category, i) => <tr key={`${category}-${i}`}><td>{category}</td>{data.series.map((series) => <td key={series.name}>{series.data[i] == null ? '—' : money(series.data[i]!)}</td>)}</tr>)}</tbody></table></div></details></> : <p className="muted">No data for this period.</p>}</section>
-}
-
-export function Reports() {
-  const categories = useQuery({ queryKey: ['categories'], queryFn: api.categories })
-  const [from, setFrom] = useState(`${today().slice(0, 8)}01`)
-  const [to, setTo] = useState(today())
-  const [selected, setSelected] = useState<number[] | null>(null)
-  const [filter, setFilter] = useState<{ from: string; to: string; categoryIds: number[] } | null>(null)
-  const expense = useQuery({ queryKey: ['reports', 'expenses', filter], queryFn: () => api.expenses(filter!), enabled: !!filter })
-  const period = useQuery({ queryKey: ['reports', 'period', filter], queryFn: () => api.expensePeriod(filter!), enabled: !!filter })
-  const trends = useQuery({ queryKey: ['reports', 'categories', filter], queryFn: () => api.expenseCategories(filter!), enabled: !!filter })
-  return <><Header title="Reports" description="See the patterns behind your spending." /><section className="card"><h2>Filters</h2><QueryState loading={categories.isLoading} error={categories.error} /><form className="stack" onSubmit={(e) => { e.preventDefault(); setFilter({ from: `${from}T00:00:00`, to: `${to}T23:59:59.999`, categoryIds: selected ?? categories.data?.map((c) => c.transactionCategoryId) ?? [] }) }}>
-    <div className="row"><label>From<input type="date" required value={from} onChange={(e) => setFrom(e.target.value)} /></label><label>To<input type="date" required min={from} value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
-    <label>Categories<select multiple value={(selected ?? categories.data?.map((c) => c.transactionCategoryId) ?? []).map(String)} onChange={(e) => setSelected(Array.from(e.target.selectedOptions, (option) => Number(option.value)))}>{categories.data?.map((c) => <option key={c.transactionCategoryId} value={c.transactionCategoryId}>{categoryName(categories.data!, c.transactionCategoryId)}</option>)}</select></label><p className="muted">Use Ctrl or Command to select multiple categories.</p><button disabled={!categories.data}>Apply filters</button>
-  </form></section>
-    {!filter && <p className="muted">Choose filters to view reports.</p>}
-    {filter && <><section className="card"><h2>Spending by category</h2><QueryState loading={expense.isLoading} error={expense.error} />{expense.data && (expense.data.length ? <ul className="clean-list">{expense.data.map((item, index) => <li key={`${item.name}-${index}`}><span>{item.name}</span><strong>{money(item.amount)}</strong></li>)}</ul> : <p className="muted">No data for this period.</p>)}</section>
-      <QueryState loading={period.isLoading} error={period.error} />{period.data && <Chart title="Spending over time" data={period.data} />}
-      <QueryState loading={trends.isLoading} error={trends.error} />{trends.data && <Chart title="Category trends" data={trends.data} />}</>}
   </>
 }

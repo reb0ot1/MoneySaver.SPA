@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Link, Navigate, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, getSessionNotice, getToken, setToken, tokenIsCurrent } from './api'
-import { Budgets, Categories, Dashboard, Reports, Transactions } from './pages'
+import { Budgets, Categories, Dashboard, Transactions } from './pages'
 import { BudgetDetails } from './BudgetDetails'
+import { Reports } from './Reports'
 
 function subscribe(callback: () => void) {
   window.addEventListener('session-change', callback)
@@ -55,6 +56,7 @@ function AuthPage({ register = false, sessionNotice = null }: { register?: boole
 }
 
 export default function App() {
+  const location = useLocation()
   const token = useSyncExternalStore(subscribe, getToken)
   const sessionNotice = useSyncExternalStore(subscribe, getSessionNotice)
   const queryClient = useQueryClient()
@@ -69,14 +71,14 @@ export default function App() {
   return <Routes>
     <Route path="/login" element={authenticated ? <Navigate to="/" replace /> : <AuthPage key="login" sessionNotice={sessionNotice} />} />
     <Route path="/register" element={authenticated ? <Navigate to="/" replace /> : <AuthPage key="register" register />} />
-    <Route path="*" element={authenticated ? <div className="shell">
+    <Route path="*" element={authenticated ? <div className={`shell${location.pathname === '/reports' ? ' reports-shell' : ''}`}>
       <aside><Link className="brand" to="/">◈ MoneySaver</Link><p className="sidebar-label">YOUR FINANCES</p>
         <nav aria-label="Main navigation">
           <NavLink end to="/">Overview</NavLink><NavLink to="/transactions">Transactions</NavLink><NavLink to="/budgets">Budgets</NavLink><NavLink to="/budget">Budget in use</NavLink><NavLink to="/reports">Reports</NavLink><NavLink to="/categories">Categories</NavLink>
         </nav>
         <button className="secondary logout" onClick={() => { queryClient.clear(); setToken(null) }}>Sign out</button>
       </aside>
-      <main className="content"><Routes>
+      <main className="content" tabIndex={location.pathname === '/reports' ? 0 : undefined}><Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/transactions" element={<Transactions />} />
         <Route path="/budgets" element={<Budgets />} />

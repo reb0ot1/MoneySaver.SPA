@@ -113,6 +113,7 @@ test('login, categories, transaction, budget, reports and logout', async ({ page
   await page.getByRole('button', { name: 'Save limit' }).click()
   await expect(page.getByRole('row').filter({ hasText: 'Food' })).toContainText('100.00')
   await page.getByRole('link', { name: 'Reports', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
   await page.getByRole('button', { name: 'Apply filters' }).click()
   await expect(page.getByRole('heading', { name: 'Spending over time' })).toBeVisible()
   await page.getByText('View chart data as a table').first().click()
@@ -124,6 +125,145 @@ test('login, categories, transaction, budget, reports and logout', async ({ page
   await expect(page.getByRole('row').filter({ hasText: 'Dinner' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+})
+
+test('reports separate trend categories and preserve applied date filters', async ({ page }, testInfo) => {
+  await page.clock.setFixedTime(new Date('2026-06-15T12:00:00'))
+  const requests: { path: string; body: { from: string; to: string; categoryIds: number[] } }[] = []
+  await page.route(/\/api\/category$/, (route) => route.fulfill({ json: [
+    { transactionCategoryId: 1, name: 'Food', parentId: null },
+    { transactionCategoryId: 2, name: 'Travel', parentId: null },
+  ] }))
+  await page.route(/\/api\/reports\//, async (route) => {
+    const path = new URL(route.request().url()).pathname
+    requests.push({ path, body: route.request().postDataJSON() })
+    if (path.endsWith('/expenses')) return route.fulfill({ json: [{ name: 'Refund', amount: -5 }, { name: 'Very long category name with complete details', amount: 25 }, { name: 'Food', amount: 12 }] })
+    await route.fulfill({ json: { categories: ['January'], series: [{ name: path.endsWith('expensesperiod') ? 'Total' : 'Trend', data: [12] }] } })
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Reports', exact: true }).click()
+  await expect(page.getByText('2026-01-01 – 2026-06-15')).toBeVisible()
+  await expect.poll(() => requests.length).toBe(3)
+  for (const request of requests) {
+    expect(request.body.from).toBe('2026-01-01T00:00:00')
+    expect(request.body.to).toBe('2026-06-15T23:59:59.999')
+  }
+  requests.length = 0
+  const filters = page.getByRole('button', { name: 'Filters', exact: true })
+  await filters.click()
+  await page.getByLabel('From').fill('2026-01-15')
+  await page.getByLabel('To', { exact: true }).fill('2026-02-10')
+  const accessibility = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(accessibility.violations.filter((violation) => violation.impact === 'critical' || violation.impact === 'serious')).toEqual([])
+  await page.getByRole('button', { name: 'Apply filters' }).click()
+  await expect(page.getByText('2026-01-15 – 2026-02-10')).toBeVisible()
+  await expect.poll(() => requests.length).toBe(3)
+  for (const request of requests) {
+    expect(request.body.from).toBe('2026-01-15T00:00:00')
+    expect(request.body.to).toBe('2026-02-10T23:59:59.999')
+    expect(request.body.categoryIds).toEqual([1, 2])
+  }
+  const categorySection = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Spending by category' }) })
+  await expect(categorySection.locator('.report-category-chart')).toBeVisible()
+  await expect(categorySection.getByRole('button', { name: 'Show table' })).toBeVisible()
+  await categorySection.getByRole('button', { name: 'Show table' }).click()
+  await expect(categorySection.locator('.report-category-chart')).toHaveCount(0)
+  const rows = categorySection.getByRole('row')
+  await expect(rows.nth(1)).toContainText('Very long category name with complete details')
+  await expect(rows.nth(1)).toContainText('25.00')
+  await expect(rows.nth(2)).toContainText('Food')
+  await expect(rows.nth(3)).toContainText('-5.00')
+  await categorySection.getByRole('button', { name: 'Show chart' }).click()
+  await expect(categorySection.locator('.report-category-chart')).toBeVisible()
+  expect(requests.length).toBe(3)
+  await page.getByRole('listbox', { name: 'Trend categories' }).selectOption('2')
+  await expect.poll(() => requests.length).toBe(4)
+  expect(requests[3]!.path).toBe('/api/reports/expensesbycategories')
+  expect(requests[3]!.body.categoryIds).toEqual([2])
+  await page.getByRole('listbox', { name: 'Trend categories' }).selectOption([])
+  await expect(page.getByText('Select at least one category to view trends.')).toBeVisible()
+  expect(requests.length).toBe(4)
+  await filters.click()
+  await page.getByLabel('From').fill('2026-03-01')
+  await page.getByRole('button', { name: 'Apply filters' }).click()
+  await expect(page.getByRole('alert')).toContainText('valid date range')
+  expect(requests.length).toBe(4)
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(filters).toBeFocused()
+  await expect(page.getByText('2026-01-15 – 2026-02-10')).toBeVisible()
+  await filters.click()
+  await expect(page.getByLabel('From')).toHaveValue('2026-01-15')
+  await page.keyboard.press('Escape')
+  await expect(filters).toBeFocused()
+  await expect(page.getByText(/full calendar months/)).toBeVisible()
+  await page.getByRole('listbox', { name: 'Trend categories' }).selectOption('2')
+  const priorRequests = requests.length
+  await filters.click()
+  await page.getByLabel('To', { exact: true }).fill('2026-03-01')
+  await page.getByRole('button', { name: 'Apply filters' }).click()
+  await expect.poll(() => requests.filter((request) => request.body.to === '2026-03-01T23:59:59.999').length).toBe(3)
+  expect(requests.length).toBeGreaterThanOrEqual(priorRequests + 3)
+  expect(requests.filter((request) => request.body.to === '2026-03-01T23:59:59.999').map((request) => request.body.categoryIds)).toEqual(expect.arrayContaining([[1, 2], [1, 2], [2]]))
+  if (testInfo.project.name === 'desktop') {
+    const content = page.locator('main.content')
+    expect(await content.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
+    await content.evaluate((element) => { element.scrollTop = element.scrollHeight })
+    await expect(filters).toBeInViewport()
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true)
+  } else {
+    await page.getByRole('button', { name: 'Sign out' }).scrollIntoViewIfNeeded()
+    await expect(page.getByRole('button', { name: 'Sign out' })).toBeInViewport()
+  }
+})
+
+test('reports use the full available width on wide desktops', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Wide desktop layout only.')
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Reports', exact: true }).click()
+  const rightEdge = await page.locator('main.content').evaluate((element) => element.getBoundingClientRect().right)
+  expect(rightEdge).toBeCloseTo(1920, 0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1920)
+})
+
+test('reports distinguish category errors, empty categories and empty chart results', async ({ page }) => {
+  let state: 'error' | 'empty' | 'ok' = 'error'
+  await page.route(/\/api\/category$/, async (route) => {
+    if (state === 'error') return route.fulfill({ status: 400, json: 'Categories unavailable.' })
+    await route.fulfill({ json: state === 'empty' ? [] : [{ transactionCategoryId: 1, name: 'Food', parentId: null }] })
+  })
+  let reportRequests = 0
+  await page.route(/\/api\/reports\//, async (route) => {
+    reportRequests++
+    await route.fulfill({ json: route.request().url().endsWith('/expenses') ? [] : { categories: [], series: [] } })
+  })
+  await page.goto('/login')
+  await page.getByLabel('Email').fill('demo@example.test')
+  await page.getByLabel('Password').fill('not-a-real-password')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('link', { name: 'Reports', exact: true }).click()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Apply filters' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Categories unavailable.')
+  expect(reportRequests).toBe(0)
+  state = 'empty'
+  await page.reload()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Apply filters' }).click()
+  await expect(page.getByText('No categories available for reports.')).toBeVisible()
+  expect(reportRequests).toBe(0)
+  state = 'ok'
+  await page.reload()
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Apply filters' }).click()
+  await expect(page.getByText('No data for this period.')).toHaveCount(3)
 })
 
 test('login and overview have no serious automated accessibility violations', async ({ page }) => {

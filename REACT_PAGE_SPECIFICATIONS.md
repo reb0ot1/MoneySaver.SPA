@@ -111,7 +111,7 @@ The React preview currently connects to the existing development services. The z
 
 ## 4. Reports
 
-**Status:** Not started.
+**Status:** Frontend implemented; awaiting manual review and backend date-range correction.
 
 **Chart-library decision:** Keep **Recharts**, which is already installed and used by the React app, for the first implementation. It supports the requested responsive bar charts and avoids a new dependency. Reassess it if the required accessibility, performance or interaction cannot be achieved; Highcharts remains an alternative subject to its applicable license. Retain accessible textual/table equivalents regardless of library.
 
@@ -128,6 +128,15 @@ The React preview currently connects to the existing development services. The z
 1. Apply a valid date range and verify all charts use it; invalid ranges show an error without applying. The filter remains accessible while scrolling.
 2. Change only the trend categories: Category trends changes, while both other charts retain their category coverage and data for the same date range. Cover category loading/error and zero selections.
 3. The category chart is sorted descending and its accessible values match the displayed data. Test long labels, empty results, negative values, desktop and mobile sizes, and keyboard access.
+
+### Implementation result — 2026-12-06
+
+- Retained Recharts. The date filter opens as a compact popover, validates the draft range, and supports Apply, Cancel and Escape. On desktop, the Reports content scrolls independently and the filter bar remains pinned; mobile uses normal page scrolling.
+- Split trend category selection from the common date filter. Spending by category and spending over time request all available category IDs; the trends request uses only the selected IDs. An empty trend selection sends no request because the current API interprets an empty category list as all categories.
+- Spending by category now has a descending horizontal bar chart and a visible table with complete names and amounts, including negatives. Other charts retain accessible data tables and distinct loading, error and empty states. Category loading and errors are handled before requests are sent.
+- **Unmet backend dependency:** the current Reports service expands every requested range to whole calendar months using `DateUtility.GetStartEndDateByMonthInterval`. Consequently, dates within a month do not produce day-exact results. The UI warns about this; the specification's exact-date expectation is not yet fulfilled. The Reports service also catches some query errors and returns empty-looking data; reliable error propagation needs backend work. No backend changes were included in this page redesign.
+- React build, lint and 12 unit/component tests passed. Mocked desktop/mobile browser checks cover independent request filters, changing date ranges, validation and cancellation, zero selections, negative and long category labels, empty/error states, scrolling, focus and automated accessibility. The disposable-service browser journey was updated but not rerun here; it does not prove mid-month boundary behavior.
+- Review adjustments: Reports uses the full available content width, defaults to an immediately applied local year-to-date range, and offers a chart/table switch for spending by category. The table remains available to screen readers in chart mode. The full-month backend limitation still applies to YTD.
 
 ## 5. Categories
 
