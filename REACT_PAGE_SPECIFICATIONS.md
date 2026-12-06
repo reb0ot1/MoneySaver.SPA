@@ -50,7 +50,7 @@ The React preview currently connects to the existing development services. The z
 
 ## 2. Budgets
 
-**Status:** Not started.
+**Status:** Implemented; awaiting manual review.
 
 **Goal:** Make budget creation and the budget list compact, navigable and clear.
 
@@ -68,9 +68,18 @@ The React preview currently connects to the existing development services. The z
 2. Failed or uncertain saves do not display success or discard entered values.
 3. Populate enough budgets to overflow: list scrolling, paging, details and edit work, and Sign out remains reachable.
 
+### Implementation result — 2026-12-06
+
+- Made the budget form compact and independently sized rather than stretching with the list. Retained all fields and activation through editing; form controls are disabled during a save.
+- Bounded the budget list on desktop with keyboard-accessible scrolling and kept pagination outside the scrolling region. On mobile the list grows naturally with the page. Active and non-active budget details remain on this page until the next specification.
+- Added a six-second, accessible status notification for a confirmed create or edit. Failed and uncertain saves retain form values; uncertain responses also warn the user to check the list before retrying.
+- React build and lint passed, as did 12 unit/component tests and 14 mocked desktop/mobile browser tests, including success, failure, uncertainty, list overflow, paging, details and editing. Browser checks do not replace manual or real-device review.
+- Added focused mocked desktop/mobile browser checks for invalid date ranges preventing writes, success-notice expiry, disabling controls during an in-flight edit, and retaining edited values after an uncertain 503 response. All 10 budget-related browser checks passed.
+- The running preview still uses the existing development backend; API responses that incorrectly report success can still produce misleading confirmations. Its budget-item completeness warning and disabled copying remain in place. Activation is not atomic under concurrent requests or failure; dedicated budget details are deferred to specification 3.
+
 ## 3. Budget in use and budget details
 
-**Status:** Not started.
+**Status:** Implemented; awaiting manual review.
 
 **Goal:** Provide a dedicated view of the active budget rather than showing its details at the bottom of the Budgets page.
 
@@ -81,8 +90,8 @@ The React preview currently connects to the existing development services. The z
 - Show prominent, clearly labeled **Limit**, **Spent**, and **Left** summary values above the category list. Mark totals as incomplete if the deployed API cannot guarantee a complete item list. Left can be negative and must not be hidden or presented as a positive value.
 - Open add-category-limit and edit-item forms in modal dialogs. Preserve category selection, limit validation, cancellation, per-request error/uncertainty handling, and refresh after confirmed changes. Keep removal available with confirmation.
 - Show each item's **percentage spent** numerically and with a progress bar or chart. As requested, larger percentages are green, middle percentages yellow, and lower percentages red. **Provisional presentation thresholds:** below 33% red, 33% to below 67% yellow, 67% and above green. Label this as percentage *spent*, not financial health or remaining budget.
-- Spending over the limit must still be explicitly labeled **Over budget**, with its actual percentage and negative amount left; the bar may cap visually at 100%, but must not hide the excess. For a zero limit, show the spent amount and “Not applicable” for the percentage rather than divide by zero. Do not rely on color alone; provide accessible text and a non-color indicator.
-- Keep budget copying disabled until complete source data and safe partial-result handling are verified against the deployed API.
+- Spending over the limit must be explicitly labeled **Over budget**, with its actual percentage in red and negative amount left. Show an empty bar for over-budget items without presenting it as 0% spent to assistive technology. Exactly 100% is not over budget. For a zero limit, show the spent amount and “Not applicable” for the percentage rather than divide by zero. Do not rely on color alone; provide accessible text and a non-color indicator.
+- Keep budget copying disabled until complete source data and safe copy/recovery behavior are verified against the deployed API. See `BUDGET_COPY_SPECIFICATION.md` for the separate future implementation specification.
 
 ### Acceptance and verification
 
@@ -91,9 +100,18 @@ The React preview currently connects to the existing development services. The z
 3. Summary values match the returned items and clearly indicate incomplete data when applicable. Test zero limits, no spending, threshold boundaries, and spending above the limit; meaning remains clear without color.
 4. Long lists and mobile views remain usable without hiding navigation or Sign out.
 
+### Implementation result — 2026-12-06
+
+- Added **Budget in use** at `/budget` and selected-budget details at `/budgets/:id`. Details are fetched by ID, including on reload; an inactive budget's item writes target that budget, not the active one. API errors are displayed separately from empty or missing-budget responses.
+- Moved category-limit management to the details pages. Add and edit use accessible dialogs; removal requires confirmation. Unsaved or uncertain work prompts before dismissal or navigation, in-flight writes cannot be dismissed, and uncertain writes cannot be retried from the same dialog. The item list is refreshed after uncertain outcomes for review. A removal response is described as a request to verify, since older API deployments may return success-shaped errors.
+- Summary cards display totals for the returned items, explicitly marked potentially incomplete. Percentage-spent bars use the specified red/yellow/green thresholds; numeric labels, zero-limit handling, negative balances and an explicit over-budget label remain visible. Copying remains disabled.
+- Build, lint and 12 unit/component tests passed. Mocked desktop/mobile browser checks cover active and selected routes, reload, empty/error states, thresholds, totals, zero and overspending, keyboard focus, uncertain saves, selected-budget writes, removal confirmation and long lists. Focused Firefox desktop checks passed. The opt-in disposable-service journey was updated but not run against real services in this step.
+- The preview still uses the existing development API, which can omit unspent categories or return misleading success responses. Total completeness and delete confirmation remain backend/deployment limitations; manual accessibility and real-device review are still needed.
+- Review adjustment: show an empty bar and red percentage for spending above the limit, retaining the actual percentage, negative balance and **Over budget** text. The empty visual bar is hidden from assistive technology to avoid reporting an incorrect 0%; exactly 100% remains a full bar.
+
 ## 4. Reports
 
-**Status:** Not started.
+**Status:** Frontend implemented; awaiting manual review and backend date-range correction.
 
 **Chart-library decision:** Keep **Recharts**, which is already installed and used by the React app, for the first implementation. It supports the requested responsive bar charts and avoids a new dependency. Reassess it if the required accessibility, performance or interaction cannot be achieved; Highcharts remains an alternative subject to its applicable license. Retain accessible textual/table equivalents regardless of library.
 
@@ -111,9 +129,19 @@ The React preview currently connects to the existing development services. The z
 2. Change only the trend categories: Category trends changes, while both other charts retain their category coverage and data for the same date range. Cover category loading/error and zero selections.
 3. The category chart is sorted descending and its accessible values match the displayed data. Test long labels, empty results, negative values, desktop and mobile sizes, and keyboard access.
 
+### Implementation result — 2026-12-06
+
+- Retained Recharts. The date filter opens as a compact popover, validates the draft range, and supports Apply, Cancel and Escape. On desktop, the Reports content scrolls independently and the filter bar remains pinned; mobile uses normal page scrolling.
+- Split trend category selection from the common date filter. Spending by category and spending over time request all available category IDs; the trends request uses only the selected IDs. An empty trend selection sends no request because the current API interprets an empty category list as all categories.
+- Spending by category now has a descending horizontal bar chart and a visible table with complete names and amounts, including negatives. Other charts retain accessible data tables and distinct loading, error and empty states. Category loading and errors are handled before requests are sent.
+- **Unmet backend dependency:** the current Reports service expands every requested range to whole calendar months using `DateUtility.GetStartEndDateByMonthInterval`. Consequently, dates within a month do not produce day-exact results. The UI warns about this; the specification's exact-date expectation is not yet fulfilled. The Reports service also catches some query errors and returns empty-looking data; reliable error propagation needs backend work. No backend changes were included in this page redesign.
+- React build, lint and 12 unit/component tests passed. Mocked desktop/mobile browser checks cover independent request filters, changing date ranges, validation and cancellation, zero selections, negative and long category labels, empty/error states, scrolling, focus and automated accessibility. The disposable-service browser journey was updated but not rerun here; it does not prove mid-month boundary behavior.
+- Review adjustments: Reports uses the full available content width, defaults to an immediately applied local year-to-date range, and offers a chart/table switch for spending by category. The table remains available to screen readers in chart mode. The full-month backend limitation still applies to YTD.
+- Added the same independent **Show table / Show chart** switch to Spending over time and Category trends; each chart retains its table as a screen-reader alternative in chart mode.
+
 ## 5. Categories
 
-**Status:** Not started.
+**Status:** Implemented; awaiting manual review.
 
 **Goal:** Make parent/child relationships immediately understandable.
 
@@ -129,6 +157,12 @@ The React preview currently connects to the existing development services. The z
 1. Parent and child categories are distinguishable with and without color, including duplicate child names under different parents and an unresolved parent.
 2. Create and edit both parent and child categories; changes appear in the hierarchy and other category selectors.
 3. With a long hierarchy and on a narrow viewport, the list, form, Edit actions and Sign out remain reachable; keyboard navigation and readable labels are preserved.
+
+### Implementation result — 2026-12-06
+
+- Replaced the flat list with nested category groups, distinct root rows and indented child lists with a visible relationship line. Existing create/edit and top-level parent selection are retained; categories with missing or cyclic parent references are displayed rather than omitted. Editing a category with an unavailable parent preserves its existing parent selection unless changed.
+- The hierarchy is keyboard-focusable and scrolls independently on desktop; mobile retains natural page scrolling. Input and edit controls are disabled while a save is in flight, and failed saves retain entered values.
+- React build, lint and 12 unit/component tests passed. Mocked desktop/mobile browser checks cover duplicate child names, unresolved and cyclic parents, long lists, adding and editing categories, failure retention, selector updates and automated accessibility. Manual review and the opt-in disposable-service journey remain outstanding.
 
 ## Implementation sequence and tracking
 

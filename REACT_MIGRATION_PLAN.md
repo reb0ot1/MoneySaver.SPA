@@ -14,7 +14,7 @@ Build a new React frontend for MoneySaver alongside the existing Blazor SPA. The
 
 ## Page redesign specifications
 
-Manual-review requests, page-by-page acceptance criteria, implementation order, and results are tracked in `REACT_PAGE_SPECIFICATIONS.md`. The Transactions redesign is implemented and awaiting manual review; the remaining page redesigns are planned.
+Manual-review requests, page-by-page acceptance criteria, implementation order, and results are tracked in `REACT_PAGE_SPECIFICATIONS.md`. All five page redesigns await manual review; exact report date filtering and budget copying require separate backend work.
 
 ## Agreed first-release scope
 
@@ -189,6 +189,8 @@ Acceptance: primary workflows are usable on desktop and mobile, with labeled con
 **Result:** Added budget list/create/edit, active selection through editing, category limits, and displayed spending/remaining/progress for items returned by the API.
 
 **Decisions and notes:** Users first create a budget and then set it in use through editing. Correction: the create request does not expose an in-use property; the active-budget invariant still needs atomic enforcement across update and copy paths under concurrency and failures. The source API now returns zero-spending items, but the UI retains its warning and copy remains disabled because deployed services can be older and safe partial-copy outcomes need further work.
+
+**Future specification:** `BUDGET_COPY_SPECIFICATION.md` details copying limits from the active budget into an existing empty budget, including API consistency, recovery and deployment prerequisites.
 
 **Verification and remaining issues:** Desktop and mobile Chromium tests against fresh disposable services exercised budget item add, edit and removal, active-budget switching, and a zero-spending category with a 50 limit and zero spent. Backend tests cover zero-limit and mixed-spending items. This does not verify concurrent changes, error paths, budget date boundaries, or old deployments. Safe partial-result copying remains unimplemented.
 

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useBlocker } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api, ApiError } from './api'
 import { categoryName } from './types'
 import { Dialog } from './Dialog'
-import type { Budget, BudgetItem, Category, ChartData, Transaction } from './types'
+import type { ReactNode } from 'react'
+import type { Budget, Category, Transaction } from './types'
 
 const money = (value: number) => new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value)
 const today = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
@@ -54,14 +54,28 @@ export function Categories() {
   const mutation = useMutation({ mutationFn: () => api.saveCategory({ ...(editing ? { transactionCategoryId: editing.transactionCategoryId } : {}), name: name.trim(), parentId: parent ? Number(parent) : null }, !!editing), onSuccess: async () => { await client.invalidateQueries({ queryKey: ['categories'] }); setName(''); setParent(''); setEditing(null) } })
   function edit(category: Category) { setEditing(category); setName(category.name); setParent(category.parentId?.toString() ?? ''); mutation.reset() }
   const parents = categories.data?.filter((item) => item.parentId == null) ?? []
+  const children = new Map<number, Category[]>()
+  for (const category of categories.data ?? []) {
+    if (category.parentId != null) children.set(category.parentId, [...(children.get(category.parentId) ?? []), category])
+  }
+  const visited = new Set<number>()
+  function categoryRow(category: Category, unresolved = false): ReactNode {
+    if (visited.has(category.transactionCategoryId)) return null
+    visited.add(category.transactionCategoryId)
+    const descendants = (children.get(category.transactionCategoryId) ?? []).map((child) => categoryRow(child)).filter((child) => child !== null)
+    return <li key={category.transactionCategoryId}><div className={`category-row${category.parentId == null ? ' category-root' : ''}`}><span><strong>{category.name}</strong>{unresolved && <small>Parent unavailable or cyclic (ID {category.parentId})</small>}</span><button type="button" className="secondary small" onClick={() => edit(category)} disabled={mutation.isPending}>Edit</button></div>{descendants.length > 0 && <ul className="category-children">{descendants}</ul>}</li>
+  }
+  const roots = parents.map((category) => categoryRow(category))
+  const unresolved = (categories.data ?? []).filter((category) => !visited.has(category.transactionCategoryId)).map((category) => categoryRow(category, true))
+  const parentAvailable = !parent || parents.some((item) => String(item.transactionCategoryId) === parent && item.transactionCategoryId !== editing?.transactionCategoryId)
   return <><Header title="Categories" description="Organize the things you spend on." /><div className="cards">
     <section className="card"><h2>{editing ? 'Edit category' : 'New category'}</h2><form className="stack" onSubmit={(event) => { event.preventDefault(); mutation.mutate() }}>
-      <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
-      <label>Parent category<select value={parent} onChange={(e) => setParent(e.target.value)}><option value="">None — top level</option>{parents.filter((item) => item.transactionCategoryId !== editing?.transactionCategoryId).map((item) => <option key={item.transactionCategoryId} value={item.transactionCategoryId}>{item.name}</option>)}</select></label>
-      <Notice error={mutation.error} /><div className="actions"><button disabled={mutation.isPending}>{editing ? 'Save changes' : 'Add category'}</button>{editing && <button type="button" className="secondary" onClick={() => { setEditing(null); setName(''); setParent(''); mutation.reset() }}>Cancel</button>}</div>
+      <label>Name<input value={name} onChange={(e) => setName(e.target.value)} required disabled={mutation.isPending} /></label>
+      <label>Parent category<select value={parent} onChange={(e) => setParent(e.target.value)} disabled={mutation.isPending}><option value="">None — top level</option>{!parentAvailable && <option value={parent}>Unavailable parent (ID {parent})</option>}{parents.filter((item) => item.transactionCategoryId !== editing?.transactionCategoryId).map((item) => <option key={item.transactionCategoryId} value={item.transactionCategoryId}>{item.name}</option>)}</select></label>
+      <Notice error={mutation.error} /><div className="actions"><button disabled={mutation.isPending}>{editing ? 'Save changes' : 'Add category'}</button>{editing && <button type="button" className="secondary" disabled={mutation.isPending} onClick={() => { setEditing(null); setName(''); setParent(''); mutation.reset() }}>Cancel</button>}</div>
     </form></section>
     <section className="card"><h2>Your categories</h2><QueryState loading={categories.isLoading} error={categories.error} />
-      {categories.data && (categories.data.length ? <ul className="clean-list">{categories.data.map((item) => <li key={item.transactionCategoryId}><span>{categoryName(categories.data, item.transactionCategoryId)}</span><button className="secondary small" onClick={() => edit(item)}>Edit</button></li>)}</ul> : <p className="muted">Add a category to start recording transactions.</p>)}
+      {categories.data && (categories.data.length ? <div className="category-list" role="region" aria-label="Category hierarchy" tabIndex={0}><ul className="category-tree">{roots}{unresolved}</ul></div> : <p className="muted">Add a category to start recording transactions.</p>)}
     </section></div></>
 }
 
@@ -192,59 +206,39 @@ export function Budgets() {
   const client = useQueryClient()
   const [page, setPage] = useState(1)
   const budgets = useQuery({ queryKey: ['budgets', page], queryFn: () => api.budgets(page, 20) })
-  const categories = useQuery({ queryKey: ['categories'], queryFn: api.categories })
-  const [selected, setSelected] = useState<Budget | null>(null)
   const [form, setForm] = useState<Budget>(emptyBudget())
-  const [itemCategory, setItemCategory] = useState('')
-  const [limit, setLimit] = useState('')
-  const [editItem, setEditItem] = useState<BudgetItem | null>(null)
-  const items = useQuery({ queryKey: ['budget-items', selected?.id], queryFn: () => api.budgetItems(selected!.id), enabled: !!selected?.id })
+  const [saveNotice, setSaveNotice] = useState('')
+  useEffect(() => {
+    if (!saveNotice) return
+    const timer = window.setTimeout(() => setSaveNotice(''), 6000)
+    return () => window.clearTimeout(timer)
+  }, [saveNotice])
   async function refresh() { await Promise.all([client.invalidateQueries({ queryKey: ['budgets'] }), client.invalidateQueries({ queryKey: ['budget'] }), client.invalidateQueries({ queryKey: ['budget-items'] })]) }
-  const save = useMutation({ mutationFn: () => api.saveBudget({ ...form, startDate: `${dateOnly(form.startDate)}T00:00:00`, endDate: `${dateOnly(form.endDate)}T23:59:59.999` }), onSuccess: async (result) => { await refresh(); setForm(emptyBudget()); if (selected?.id === result.id) setSelected(result) } })
-  const saveItem = useMutation({ mutationFn: () => editItem ? api.updateBudgetItem(selected!.id, { ...editItem, transactionCategoryId: Number(itemCategory), limitAmount: Number(limit) }) : api.addBudgetItem(selected!.id, { transactionCategoryId: Number(itemCategory), limitAmount: Number(limit) }), onSuccess: async () => { await refresh(); setItemCategory(''); setLimit(''); setEditItem(null) } })
-  const remove = useMutation({ mutationFn: (id: number) => api.removeBudgetItem(selected!.id, id), onSuccess: refresh })
-  return <><Header title="Budgets" description="Make a plan, then follow your progress." /><div className="cards">
-    <section className="card"><h2>{form.id ? 'Edit budget' : 'Create budget'}</h2><form className="stack" onSubmit={(e) => { e.preventDefault(); if (dateOnly(form.startDate) > dateOnly(form.endDate)) return; save.mutate() }}>
+  const save = useMutation({
+    mutationFn: (budget: Budget) => api.saveBudget({ ...budget, startDate: `${dateOnly(budget.startDate)}T00:00:00`, endDate: `${dateOnly(budget.endDate)}T23:59:59.999` }),
+    onSuccess: async (_result, submitted) => {
+      await refresh()
+      setForm(emptyBudget())
+      setSaveNotice(submitted.id ? 'Budget updated.' : 'Budget created.')
+    },
+  })
+  function editBudget(budget: Budget) { save.reset(); setSaveNotice(''); setForm(budget) }
+  function cancelEdit() { save.reset(); setForm(emptyBudget()) }
+  return <><Header title="Budgets" description="Make a plan, then follow your progress." />
+    <div role="status" aria-live="polite" aria-atomic="true">{saveNotice && <p className="success-notice">{saveNotice}</p>}</div>
+    <div className="cards budget-cards">
+    <section className="card"><h2>{form.id ? 'Edit budget' : 'Create budget'}</h2><form className="stack budget-form" onSubmit={(e) => { e.preventDefault(); if (dateOnly(form.startDate) > dateOnly(form.endDate)) return; setSaveNotice(''); save.mutate(form) }}>
+      <fieldset disabled={save.isPending} className="budget-fields">
       <label>Name<input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
       <div className="row"><label>Start date<input type="date" required value={dateOnly(form.startDate)} onChange={(e) => setForm({ ...form, startDate: e.target.value })} /></label><label>End date<input type="date" required min={dateOnly(form.startDate)} value={dateOnly(form.endDate)} onChange={(e) => setForm({ ...form, endDate: e.target.value })} /></label></div>
       <label>Type<select value={form.budgetType} onChange={(e) => setForm({ ...form, budgetType: Number(e.target.value) })}>{budgetTypes.map((name, i) => <option key={name} value={i}>{name}</option>)}</select></label>
       {form.id ? <label className="checkbox"><input type="checkbox" checked={form.isInUse} onChange={(e) => setForm({ ...form, isInUse: e.target.checked })} /> Set as in use</label> : <p className="muted">Create the budget first, then edit it to set it in use.</p>}<Notice error={save.error} />
-      <div className="actions"><button disabled={save.isPending}>Save budget</button>{form.id !== 0 && <button type="button" className="secondary" onClick={() => setForm(emptyBudget())}>Cancel</button>}</div>
+      {uncertain(save.error) && <p className="error">The save may have succeeded. Check the budget list before trying again.</p>}
+      <div className="actions"><button>{save.isPending ? 'Saving…' : 'Save budget'}</button>{form.id !== 0 && <button type="button" className="secondary" onClick={cancelEdit}>Cancel</button>}</div>
+      </fieldset>
     </form></section>
-    <section className="card"><h2>Your budgets</h2><QueryState loading={budgets.isLoading} error={budgets.error} />{budgets.data && (budgets.data.result?.length ? <ul className="clean-list">{budgets.data.result.map((b) => <li key={b.id}><span><strong>{b.name}</strong>{b.isInUse && <span className="badge">In use</span>}<small>{dateOnly(b.startDate)} – {dateOnly(b.endDate)}</small></span><span className="actions"><button className="secondary small" onClick={() => setSelected(b)}>Details</button><button className="secondary small" onClick={() => setForm(b)}>Edit</button></span></li>)}</ul> : <p className="muted">No budgets yet.</p>)}
+    <section className="card"><h2>Your budgets</h2><QueryState loading={budgets.isLoading} error={budgets.error} />{budgets.data && (budgets.data.result?.length ? <div className="budget-list" role="region" aria-label="Budget list" tabIndex={0}><ul className="clean-list">{budgets.data.result.map((b) => <li key={b.id}><span><strong>{b.name}</strong>{b.isInUse && <span className="badge">In use</span>}<small>{dateOnly(b.startDate)} – {dateOnly(b.endDate)}</small></span><span className="actions"><Link to={`/budgets/${b.id}`}>Details</Link><button className="secondary small" onClick={() => editBudget(b)} disabled={save.isPending}>Edit</button></span></li>)}</ul></div> : <p className="muted">No budgets yet.</p>)}
       {budgets.data && <div className="actions"><button className="secondary" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button><span>Page {page}</span><button className="secondary" disabled={page * 20 >= budgets.data.totalCount} onClick={() => setPage(page + 1)}>Next</button></div>}
     </section></div>
-    {selected && <section className="card"><div className="card-heading"><h2>{selected.name}: category limits</h2><button className="secondary" onClick={() => setSelected(null)}>Close</button></div><QueryState loading={items.isLoading} error={items.error} /><Notice error={categories.error} /><Notice error={remove.error} />
-      {items.data && <><p className="error">The current API omits budget categories with no spending. This list and its totals may be incomplete; copying budget items is unavailable until the API is corrected.</p><div className="table-wrap"><table><thead><tr><th>Category</th><th>Limit</th><th>Spent</th><th>Left</th><th>Progress</th><th>Actions</th></tr></thead><tbody>{items.data.map((item) => <tr key={item.id}><td>{categories.data ? categoryName(categories.data, item.transactionCategoryId) : item.transactionCategoryName}</td><td>{money(item.limitAmount)}</td><td>{money(item.spentAmount)}</td><td>{money(item.limitAmount - item.spentAmount)}</td><td>{item.limitAmount ? `${money(item.spentAmount / item.limitAmount * 100)}%` : '—'}</td><td><button className="secondary small" onClick={() => { setEditItem(item); setItemCategory(String(item.transactionCategoryId)); setLimit(String(item.limitAmount)) }}>Edit</button> <button className="secondary small" onClick={() => { if (window.confirm('Remove this budget item?')) remove.mutate(item.id) }}>Remove</button></td></tr>)}</tbody></table></div>
-        <p><strong>Shown items only:</strong> limit {money(items.data.reduce((sum, i) => sum + i.limitAmount, 0))} · spent {money(items.data.reduce((sum, i) => sum + i.spentAmount, 0))} · left {money(items.data.reduce((sum, i) => sum + i.limitAmount - i.spentAmount, 0))}</p>
-      </>}
-      {categories.data?.length ? <form className="stack" onSubmit={(e) => { e.preventDefault(); saveItem.mutate() }}><h3>{editItem ? 'Edit limit' : 'Add a category limit'}</h3><div className="row"><label>Category<select required value={itemCategory} onChange={(e) => setItemCategory(e.target.value)}><option value="">Select category</option>{categories.data.map((c) => <option key={c.transactionCategoryId} value={c.transactionCategoryId}>{categoryName(categories.data, c.transactionCategoryId)}</option>)}</select></label><label>Limit<input type="number" min="0" step="any" required value={limit} onChange={(e) => setLimit(e.target.value)} /></label></div><Notice error={saveItem.error} /><div className="actions"><button disabled={saveItem.isPending}>Save limit</button>{editItem && <button type="button" className="secondary" onClick={() => { setEditItem(null); setItemCategory(''); setLimit('') }}>Cancel</button>}</div></form> : <p>Add a <Link to="/categories">category</Link> to create budget items.</p>}
-    </section>}
-  </>
-}
-
-function Chart({ title, data }: { title: string; data: ChartData }) {
-  const rows = data.categories.map((name, index) => Object.fromEntries([['period', name], ...data.series.map((series) => [series.name, series.data[index]])]))
-  const colors = ['#356b65', '#cb8155', '#7886aa', '#b26d83', '#aa984d']
-  return <section className="card"><h2>{title}</h2>{rows.length ? <><div className="chart"><ResponsiveContainer width="100%" height={280}><BarChart data={rows}><CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="period" /><YAxis /><Tooltip /><Legend />{data.series.map((series, index) => <Bar key={series.name} dataKey={series.name} fill={colors[index % colors.length]} />)}</BarChart></ResponsiveContainer></div><details><summary>View chart data as a table</summary><div className="table-wrap"><table><thead><tr><th>Period</th>{data.series.map((s) => <th key={s.name}>{s.name}</th>)}</tr></thead><tbody>{data.categories.map((category, i) => <tr key={`${category}-${i}`}><td>{category}</td>{data.series.map((series) => <td key={series.name}>{series.data[i] == null ? '—' : money(series.data[i]!)}</td>)}</tr>)}</tbody></table></div></details></> : <p className="muted">No data for this period.</p>}</section>
-}
-
-export function Reports() {
-  const categories = useQuery({ queryKey: ['categories'], queryFn: api.categories })
-  const [from, setFrom] = useState(`${today().slice(0, 8)}01`)
-  const [to, setTo] = useState(today())
-  const [selected, setSelected] = useState<number[] | null>(null)
-  const [filter, setFilter] = useState<{ from: string; to: string; categoryIds: number[] } | null>(null)
-  const expense = useQuery({ queryKey: ['reports', 'expenses', filter], queryFn: () => api.expenses(filter!), enabled: !!filter })
-  const period = useQuery({ queryKey: ['reports', 'period', filter], queryFn: () => api.expensePeriod(filter!), enabled: !!filter })
-  const trends = useQuery({ queryKey: ['reports', 'categories', filter], queryFn: () => api.expenseCategories(filter!), enabled: !!filter })
-  return <><Header title="Reports" description="See the patterns behind your spending." /><section className="card"><h2>Filters</h2><QueryState loading={categories.isLoading} error={categories.error} /><form className="stack" onSubmit={(e) => { e.preventDefault(); setFilter({ from: `${from}T00:00:00`, to: `${to}T23:59:59.999`, categoryIds: selected ?? categories.data?.map((c) => c.transactionCategoryId) ?? [] }) }}>
-    <div className="row"><label>From<input type="date" required value={from} onChange={(e) => setFrom(e.target.value)} /></label><label>To<input type="date" required min={from} value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
-    <label>Categories<select multiple value={(selected ?? categories.data?.map((c) => c.transactionCategoryId) ?? []).map(String)} onChange={(e) => setSelected(Array.from(e.target.selectedOptions, (option) => Number(option.value)))}>{categories.data?.map((c) => <option key={c.transactionCategoryId} value={c.transactionCategoryId}>{categoryName(categories.data!, c.transactionCategoryId)}</option>)}</select></label><p className="muted">Use Ctrl or Command to select multiple categories.</p><button disabled={!categories.data}>Apply filters</button>
-  </form></section>
-    {!filter && <p className="muted">Choose filters to view reports.</p>}
-    {filter && <><section className="card"><h2>Spending by category</h2><QueryState loading={expense.isLoading} error={expense.error} />{expense.data && (expense.data.length ? <ul className="clean-list">{expense.data.map((item, index) => <li key={`${item.name}-${index}`}><span>{item.name}</span><strong>{money(item.amount)}</strong></li>)}</ul> : <p className="muted">No data for this period.</p>)}</section>
-      <QueryState loading={period.isLoading} error={period.error} />{period.data && <Chart title="Spending over time" data={period.data} />}
-      <QueryState loading={trends.isLoading} error={trends.error} />{trends.data && <Chart title="Category trends" data={trends.data} />}</>}
   </>
 }
