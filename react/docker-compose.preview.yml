@@ -1,0 +1,15 @@
+services:
+  react:
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:5180:80"
+    volumes:
+      - ./nginx.preview.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - moneysaver
+
+networks:
+  moneysaver:
+    external: true
+    name: moneysaveapp_moneysavernet-dev
